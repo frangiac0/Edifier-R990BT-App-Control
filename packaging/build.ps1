@@ -29,7 +29,8 @@ if ($cliOnly) {
   return
 }
 
-$app = @("--windowed", "--name", "EdifierR990BT", "--hidden-import", "pystray._win32", "--collect-submodules", "qrcode")
+$app = @("--windowed", "--name", "EdifierR990BT", "--hidden-import", "pystray._win32", "--collect-submodules", "qrcode",
+         "--collect-data", "sv_ttk", "--collect-submodules", "darkdetect")
 Invoke-Checked $py -m PyInstaller @common @app --onefile packaging\app.py
 Invoke-Checked $py -m PyInstaller @common @app --onedir --distpath build\onedir --workpath build\onedir-work packaging\app.py
 

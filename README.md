@@ -29,15 +29,15 @@ Requires Windows 10 or 11 with Bluetooth 4.0 or later. The exe is not code-signe
 - **Now playing:** shows the current track and artist over Bluetooth.
 - **Scenes:** save input + EQ combinations (for example *TV* = Line 1 + Movie) and apply them with one click, also from the tray.
 - **Sleep timer:** the speaker's own scheduled power-off, so it turns off on its own even with the app closed (15 min to 3 h).
-- **Connect audio (Win+K):** opens the Windows panel to connect the PC to the speaker over Bluetooth.
+- **Connect audio:** opens the Windows panel to connect the PC to the speaker over Bluetooth (Quick Settings on Windows 11, Win+K on Windows 10).
 - **Pair new device:** drops the current audio device and puts the speaker in pairing mode. The app reconnects by itself in a minute or two.
 - **Turn off:** standby. It can only be turned back on with the knob.
 - **Prevent auto-mute** for audio played from the PC.
 - **Phone remote**, either directly over Bluetooth (no PC) or through the PC app over Wi-Fi.
-- **Settings:** speaker name, connection prompt tone, start with Windows, tray icon, minimize and close behaviour, automatic updates.
+- **Settings** (gear icon): speaker name, connection prompt tone, auto-mute prevention, phone remote, start with Windows, tray icon, minimize and close behaviour, automatic updates.
 - **Command-line tool** for scripts and hotkeys.
 
-Interface in English, or Spanish when Windows is in Spanish.
+Windows 11 (Fluent) look that follows the system light or dark mode. Interface in English, or Spanish when Windows is in Spanish.
 
 The speaker itself has limits that no app can lift: its auto-mute is fixed in firmware, there is no custom EQ (only the three presets) and it cannot be turned on remotely. See [what the speaker exposes](docs/CONNEX_ANALYSIS.md).
 
@@ -56,7 +56,7 @@ The address is saved in `%APPDATA%\edifier-r990bt-control\config.json`. Delete t
 <details>
 <summary><b>Prevent auto-mute</b></summary>
 
-The R990BT switches its amplifier off when the signal stops or drops very low, and back on when sound returns, which cuts quiet ambience and the start of sounds in films. The app can play a 25 Hz tone at -60, -50 or -40 dBFS through the default Windows output: below the speaker's 60 Hz range, so practically inaudible, but enough to keep the amplifier on. Start with -50 dB.
+The R990BT switches its amplifier off when the signal stops or drops very low, and back on when sound returns, which cuts quiet ambience and the start of sounds in films. The app can play a 25 Hz tone at -60, -50 or -40 dBFS through the default Windows output: below the speaker's 60 Hz range, so practically inaudible, but enough to keep the amplifier on. Start with -50 dB. Turn it on in **Settings > PC audio**.
 
 It only works for audio played by this PC (Bluetooth or a PC-to-RCA cable), not for a TV or other device on the RCA inputs.
 </details>
@@ -66,7 +66,7 @@ It only works for audio played by this PC (Bluetooth or a PC-to-RCA cable), not 
 
 **Directly over Bluetooth, no PC.** The [web app](https://frangiac0.github.io/edifier-r990bt-control/) connects to the speaker with Web Bluetooth: input, volume, EQ, scenes (saved on the phone), pairing and power off. It works in Chrome on Android and in the Bluefy browser on iPhone (Safari has no Web Bluetooth). Use *Add to home screen* to install it. The speaker accepts one control connection at a time, so quit the PC app and ConneX first. The first time, pick **EDIFIER BLE** in the list; depending on the browser, later connections may ask again.
 
-**Through the PC app, over Wi-Fi.** Tick **Allow control from a phone on this Wi-Fi** and press **Show QR**. The page has the same controls and works while the app is running. The link carries a random key, so other devices on the network can't use it without the QR. Port 8765; when Windows asks, allow the app on **private** networks. In Brave, turn off forced HTTPS for the page.
+**Through the PC app, over Wi-Fi.** In **Settings**, turn on **Allow control from a phone on this Wi-Fi** and press **Show QR**. The page has the same controls and works while the app is running. The link carries a random key, so other devices on the network can't use it without the QR. Port 8765; when Windows asks, allow the app on **private** networks. In Brave, turn off forced HTTPS for the page.
 </details>
 
 <details>

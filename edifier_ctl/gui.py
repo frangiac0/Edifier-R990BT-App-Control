@@ -10,8 +10,9 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from dataclasses import asdict
+from pathlib import Path
 
-from . import __version__, autostart, config, keepalive, r990bt, updater, web
+from . import __version__, autostart, config, keepalive, r990bt, theme, updater, web
 from .controller import Controller, State
 from .i18n import t
 
@@ -51,12 +52,6 @@ def load_scenes() -> list[dict]:
     return scenes
 
 
-ACCENT = "#1f6feb"
-BG = "#f6f7f9"
-FG = "#1d2129"
-MUTED = "#6b7280"
-
-
 def make_icon_image(size: int = 64):
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
@@ -68,8 +63,27 @@ def make_icon_image(size: int = 64):
     return img
 
 
+def connect_audio_label() -> str:
+    # Windows 10 opens the Connect panel with Win+K; Windows 11 uses Quick Settings.
+    return t("connect_audio") if theme.is_windows_11() else t("connect_audio") + " (Win+K)"
+
+
 def open_connect_flyout() -> None:
-    """Press Win+K, which opens the Windows panel to connect wireless audio devices."""
+    """Open the Windows panel that connects Bluetooth audio devices.
+
+    Windows 11 repurposed Win+K for casting to displays, so there the Bluetooth
+    page of Quick Settings is opened instead (Settings as a fallback).
+    """
+    if theme.is_windows_11():
+        import os
+
+        for uri in ("ms-actioncenter:controlcenter/bluetooth", "ms-settings:bluetooth"):
+            try:
+                os.startfile(uri)
+                return
+            except OSError:
+                continue
+        return
     import ctypes
 
     user32 = ctypes.windll.user32
@@ -88,7 +102,7 @@ def render_notes(text: tk.Text, notes: list[tuple[str, str]]) -> None:
     text.tag_configure("heading", font=("Segoe UI Semibold", 10), spacing1=8, spacing3=2)
     text.tag_configure("bullet", lmargin1=6, lmargin2=20, spacing1=2)
     text.tag_configure("bold", font=("Segoe UI Semibold", 10))
-    text.tag_configure("code", font=("Consolas", 9), background="#eef0f3")
+    text.tag_configure("code", font=("Consolas", 9), background=theme.palette()["border"])
 
     def inline(line: str, base: tuple) -> None:
         line = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", line)  # links: keep the text
@@ -125,7 +139,6 @@ class App:
     def __init__(self, start_minimized: bool = False, events: queue.Queue | None = None) -> None:
         self.root = tk.Tk()
         self.root.title("Edifier R990BT")
-        self.root.configure(bg=BG)
         self.root.resizable(False, False)
         self._events: queue.Queue = events if events is not None else queue.Queue()
         self._state = State()
@@ -137,6 +150,8 @@ class App:
 
         self._build()
         self._set_window_icon()
+        self.root.after(30, lambda: theme.style_window(self.root))
+        theme.watch_system(self.root, self._on_theme_change)
         self.controller = Controller(on_state=lambda st: self._events.put(("state", st)))
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(100, self._pump)
@@ -152,148 +167,131 @@ class App:
 
     # --- Window layout ---
 
+    def _card(self, parent, title: str | None = None, right=None):
+        """A Fluent card: rounded border, optional heading row. Returns the body frame."""
+        card = ttk.Frame(parent, style="Card.TFrame", padding=(14, 10, 14, 12))
+        card.pack(fill="x", pady=(0, 8))
+        if title:
+            head = ttk.Frame(card)
+            head.pack(fill="x", pady=(0, 8))
+            ttk.Label(head, text=title, style="Section.TLabel").pack(side="left")
+            if right is not None:
+                right(head).pack(side="right")
+        return card
+
     def _build(self) -> None:
-        style = ttk.Style(self.root)
-        style.configure("TFrame", background=BG)
-        style.configure("TLabel", background=BG, foreground=FG, font=("Segoe UI", 10))
-        style.configure("Title.TLabel", font=("Segoe UI Semibold", 14))
-        style.configure("Muted.TLabel", foreground=MUTED, font=("Segoe UI", 9))
-        style.configure("Section.TLabel", foreground=MUTED, font=("Segoe UI Semibold", 9))
-        style.configure("TScale", background=BG)
-
-        frame = ttk.Frame(self.root, padding=(20, 16, 20, 18))
+        theme.apply(self.root)
+        frame = ttk.Frame(self.root, padding=(16, 14, 16, 14))
         frame.pack(fill="both", expand=True)
+        self._body = frame
 
-        title = ttk.Frame(frame)
-        title.pack(fill="x")
-        ttk.Label(title, text="Edifier R990BT", style="Title.TLabel").pack(side="left")
+        # Header: name with connect and settings on the right; status and track below.
+        header = ttk.Frame(frame)
+        header.pack(fill="x", pady=(0, 10))
+        top = ttk.Frame(header)
+        top.pack(fill="x")
+        ttk.Label(top, text="Edifier R990BT", style="Title.TLabel").pack(side="left")
+        self.btn_settings = ttk.Button(top, text=theme.icon("settings"), style="Icon.TButton",
+                                       command=self._show_settings)
+        self.btn_settings.pack(side="right")
         if sys.platform == "win32":
-            ttk.Button(title, text=t("connect_audio"), command=open_connect_flyout).pack(side="right")
+            ttk.Button(top, text=connect_audio_label(), command=open_connect_flyout).pack(side="right", padx=(0, 6))
         self.status_var = tk.StringVar(value=self._state.status)
-        ttk.Label(frame, textvariable=self.status_var, style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(2, 2))
+        ttk.Label(header, textvariable=self.status_var, style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
         self.now_var = tk.StringVar(value="")
-        self.now_label = ttk.Label(frame, textvariable=self.now_var, style="Muted.TLabel", wraplength=300)
-        self.now_label.pack(anchor="w", pady=(0, 12))
+        self.now_label = ttk.Label(header, textvariable=self.now_var, style="Muted.TLabel", wraplength=300)
+        self.now_label.pack(anchor="w")
 
         # Shown only when a newer release is found.
-        self.update_bar = ttk.Frame(frame)
+        self.update_bar = ttk.Frame(frame, style="Card.TFrame", padding=(14, 10, 14, 10))
         self.update_msg = tk.StringVar(value="")
         ttk.Label(self.update_bar, textvariable=self.update_msg, wraplength=200).pack(side="left")
-        self.btn_update = ttk.Button(self.update_bar, text=t("update_now"), command=self._confirm_update)
+        self.btn_update = ttk.Button(self.update_bar, text=t("update_now"), style="Accent.TButton",
+                                     command=self._confirm_update)
         self.btn_update.pack(side="right")
         self._release = None
 
-        self.input_label = ttk.Label(frame, text=t("input"), style="Section.TLabel")
-        self.input_label.pack(anchor="w")
-        row = ttk.Frame(frame)
-        row.pack(fill="x", pady=(6, 16))
+        # Input: a segmented control.
+        card = self._card(frame, t("input").capitalize())
+        self.input_card = card
+        row = ttk.Frame(card)
+        row.pack(fill="x")
         self.source_var = tk.IntVar(value=-1)
         self.source_buttons = []
         for code, label in r990bt.SOURCES.items():
-            b = tk.Radiobutton(
-                row, text=label, value=code, variable=self.source_var, indicatoron=False,
-                command=lambda c=code: self.controller.set_source(c),
-                width=10, pady=8, relief="flat", bd=0, font=("Segoe UI", 10),
-                bg="#e5e7eb", fg=FG, activebackground="#d1d5db",
-                selectcolor=ACCENT, cursor="hand2",
-            )
+            b = ttk.Radiobutton(row, text=label, value=code, variable=self.source_var, style="Toggle.TButton",
+                                command=lambda c=code: self.controller.set_source(c))
             b.pack(side="left", expand=True, fill="x", padx=2)
             self.source_buttons.append(b)
 
-        head = ttk.Frame(frame)
-        head.pack(fill="x")
-        ttk.Label(head, text=t("volume"), style="Section.TLabel").pack(side="left")
+        # Volume.
         self.volume_label = tk.StringVar(value="-")
-        ttk.Label(head, textvariable=self.volume_label, style="Muted.TLabel").pack(side="right")
-        vrow = ttk.Frame(frame)
-        vrow.pack(fill="x", pady=(6, 16))
-        self.btn_down = ttk.Button(vrow, text="-", width=3, command=lambda: self._step_volume(-1))
+        card = self._card(frame, t("volume").capitalize(),
+                          right=lambda h: ttk.Label(h, textvariable=self.volume_label, style="Value.TLabel"))
+        vrow = ttk.Frame(card)
+        vrow.pack(fill="x")
+        self.btn_down = ttk.Button(vrow, text="\u2212", width=3, command=lambda: self._step_volume(-1))
         self.btn_down.pack(side="left")
         self.volume_var = tk.DoubleVar(value=0)
         self.volume_scale = ttk.Scale(
             vrow, from_=0, to=r990bt.VOLUME_MAX, variable=self.volume_var, command=self._on_volume_drag
         )
-        self.volume_scale.pack(side="left", fill="x", expand=True, padx=8)
+        self.volume_scale.pack(side="left", fill="x", expand=True, padx=10)
         self.volume_scale.bind("<ButtonPress-1>", lambda e: setattr(self, "_dragging_volume", True))
         self.volume_scale.bind("<ButtonRelease-1>", self._on_volume_release)
         self.btn_up = ttk.Button(vrow, text="+", width=3, command=lambda: self._step_volume(1))
         self.btn_up.pack(side="left")
 
-        ttk.Label(frame, text=t("eq"), style="Section.TLabel").pack(anchor="w")
-        erow = ttk.Frame(frame)
-        erow.pack(fill="x", pady=(6, 0))
+        # Equalizer: presets plus Custom; the custom panel shows only in custom mode.
+        card = self._card(frame, t("eq").capitalize())
+        erow = ttk.Frame(card)
+        erow.pack(fill="x")
         self.eq_var = tk.IntVar(value=-1)
         self.eq_buttons = []
         for code, key in r990bt.EQ_PRESETS.items():
-            b = ttk.Radiobutton(erow, text=t(key), value=code, variable=self.eq_var,
+            b = ttk.Radiobutton(erow, text=t(key), value=code, variable=self.eq_var, style="Toggle.TButton",
                                 command=lambda c=code: self.controller.set_eq(c))
-            b.pack(side="left", padx=(0, 12))
+            b.pack(side="left", expand=True, fill="x", padx=2)
             self.eq_buttons.append(b)
         self.btn_custom = ttk.Radiobutton(erow, text=t("eq_custom"), value=CUSTOM_EQ, variable=self.eq_var,
-                                          command=self._on_custom_selected)
-        self.btn_custom.pack(side="left", padx=(0, 12))
+                                          style="Toggle.TButton", command=self._on_custom_selected)
+        self.btn_custom.pack(side="left", expand=True, fill="x", padx=2)
         self.eq_buttons.append(self.btn_custom)
-        self._build_custom_eq(frame)
+        self._build_custom_eq(card)
 
-        shead = ttk.Frame(frame)
-        shead.pack(fill="x", pady=(16, 0))
-        ttk.Label(shead, text=t("scenes"), style="Section.TLabel").pack(side="left")
-        ttk.Button(shead, text=t("scenes_edit"), command=self._edit_scenes).pack(side="right")
-        self.scenes_row = ttk.Frame(frame)
-        self.scenes_row.pack(fill="x", pady=(6, 0))
+        # Scenes.
+        card = self._card(frame, t("scenes").capitalize(),
+                          right=lambda h: ttk.Button(h, text=t("scenes_edit"), command=self._edit_scenes))
+        self.scenes_row = ttk.Frame(card)
+        self.scenes_row.pack(fill="x")
         self.scene_buttons = []
         self._render_scenes()
 
-        ttk.Separator(frame).pack(fill="x", pady=(18, 12))
-
-        ka_row = ttk.Frame(frame)
-        ka_row.pack(fill="x")
-        self.ka_var = tk.BooleanVar(value=False)
-        self.ka_check = ttk.Checkbutton(ka_row, text=t("keepalive"), variable=self.ka_var, command=self._on_keepalive_ui)
-        self.ka_check.pack(side="left")
-        self.ka_level_var = tk.StringVar(value=f"{keepalive.DEFAULT_LEVEL_DB} dB")
-        self.ka_level = ttk.Combobox(
-            ka_row, textvariable=self.ka_level_var, state="readonly", width=8,
-            values=[f"{level} dB" for level in keepalive.LEVELS_DB],
-        )
-        self.ka_level.pack(side="right")
-        self.ka_level.bind("<<ComboboxSelected>>", lambda e: self._on_keepalive_ui())
-        ttk.Label(frame, text=t("keepalive_hint"), style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
-        if not keepalive.available():
-            self.ka_check.state(["disabled"])
-            self.ka_level.state(["disabled"])
-
-        ttk.Label(frame, text=t("phone"), style="Section.TLabel").pack(anchor="w", pady=(16, 0))
-        self.web_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(frame, text=t("phone_enable"), variable=self.web_var, command=self._on_web_ui).pack(anchor="w", pady=(6, 0))
-        wrow = ttk.Frame(frame)
-        wrow.pack(fill="x", pady=(6, 0))
-        self.web_url_var = tk.StringVar(value="")
-        self.web_url = ttk.Entry(wrow, textvariable=self.web_url_var, state="readonly", font=("Segoe UI", 9))
-        self.web_url.pack(side="left", fill="x", expand=True)
-        self.btn_qr = ttk.Button(wrow, text=t("show_qr"), command=self._show_qr)
-        self.btn_qr.pack(side="left", padx=(8, 0))
-        self.btn_qr.state(["disabled"])
-
-        trow = ttk.Frame(frame)
-        trow.pack(fill="x", pady=(16, 0))
+        # Sleep timer and power.
+        card = self._card(frame)
+        trow = ttk.Frame(card)
+        trow.pack(fill="x")
         ttk.Label(trow, text=t("timer")).pack(side="left")
         self.timer_var = tk.StringVar(value=t("timer_off"))
         self.timer_box = ttk.Combobox(
             trow, textvariable=self.timer_var, state="readonly", width=12,
             values=[t("timer_off")] + [timer_label(m) for m in TIMER_MINUTES],
         )
-        self.timer_box.pack(side="left", padx=(8, 0))
+        self.timer_box.pack(side="right")
         self.timer_box.bind("<<ComboboxSelected>>", lambda e: self._on_timer_ui())
-
-        brow = ttk.Frame(frame)
-        brow.pack(fill="x", pady=(14, 0))
-        self.btn_settings = ttk.Button(brow, text=t("settings"), command=self._show_settings)
-        self.btn_settings.pack(side="left")
+        brow = ttk.Frame(card)
+        brow.pack(fill="x", pady=(10, 0))
         self.btn_pair = ttk.Button(brow, text=t("pair"), command=self._confirm_pair)
-        self.btn_pair.pack(side="left", padx=(8, 0))
+        self.btn_pair.pack(side="left", expand=True, fill="x", padx=(0, 4))
         self.btn_power = ttk.Button(brow, text=t("power_off"), command=self._confirm_power_off)
-        self.btn_power.pack(side="right")
+        self.btn_power.pack(side="left", expand=True, fill="x", padx=(4, 0))
+
+        # Keep-alive and phone-remote state live here; their controls are in Settings.
+        self.ka_var = tk.BooleanVar(value=False)
+        self.ka_level_var = tk.StringVar(value=f"{keepalive.DEFAULT_LEVEL_DB} dB")
+        self.web_var = tk.BooleanVar(value=False)
+        self.web_url_var = tk.StringVar(value="")
+        self.btn_qr = None
         self._settings_window = None
 
         self._set_enabled(False)
@@ -407,6 +405,7 @@ class App:
         self.status_var.set(st.status)
         self._set_enabled(st.connected)
         self.source_var.set(st.source if st.source is not None else -1)
+        self._show_custom_panel(st.eq_mode == "custom")
         if st.eq_mode == "custom":
             self.eq_var.set(CUSTOM_EQ)
             if not getattr(self, "_dragging_band", False):
@@ -428,10 +427,7 @@ class App:
             self.tray.update_menu()
 
     def _set_enabled(self, enabled: bool) -> None:
-        state = "normal" if enabled else "disabled"
-        for b in self.source_buttons:
-            b.configure(state=state)
-        for w in (self.btn_down, self.btn_up, self.volume_scale, self.btn_power, self.btn_pair,
+        for w in (*self.source_buttons, self.btn_down, self.btn_up, self.volume_scale, self.btn_power, self.btn_pair,
                   self.eq_profile_box, self.btn_eq_save, self.btn_eq_delete, *self.band_scales,
                   *self.eq_buttons, *self.scene_buttons):
             w.state(["!disabled"] if enabled else ["disabled"])
@@ -441,14 +437,14 @@ class App:
     # --- Custom EQ ---
 
     def _build_custom_eq(self, parent) -> None:
+        # Packed by _show_custom_panel only while the custom EQ is active.
         self.custom_frame = ttk.Frame(parent)
-        self.custom_frame.pack(fill="x")
         top = ttk.Frame(self.custom_frame)
-        top.pack(fill="x", pady=(8, 0))
+        top.pack(fill="x", pady=(12, 0))
         ttk.Label(top, text=t("eq_profile"), style="Muted.TLabel").pack(side="left")
         self.eq_profile_var = tk.StringVar(value="")
-        self.eq_profile_box = ttk.Combobox(top, textvariable=self.eq_profile_var, state="readonly", width=16)
-        self.eq_profile_box.pack(side="left", padx=(8, 0))
+        self.eq_profile_box = ttk.Combobox(top, textvariable=self.eq_profile_var, state="readonly", width=18)
+        self.eq_profile_box.pack(side="right")
         self.eq_profile_box.bind("<<ComboboxSelected>>", lambda e: self._on_profile_selected())
         self._reload_profiles()
 
@@ -461,7 +457,7 @@ class App:
             col.pack(side="left", expand=True, fill="x")
             var = tk.DoubleVar(value=0)
             scale = ttk.Scale(col, from_=r990bt.EQ_GAIN_LIMIT, to=-r990bt.EQ_GAIN_LIMIT,
-                              orient="vertical", length=90, variable=var,
+                              orient="vertical", length=110, variable=var,
                               command=lambda v, idx=i: self._on_band_drag(idx))
             scale.pack()
             scale.bind("<ButtonPress-1>", lambda e: setattr(self, "_dragging_band", True))
@@ -472,11 +468,20 @@ class App:
             self.band_scales.append(scale)
 
         btns = ttk.Frame(self.custom_frame)
-        btns.pack(fill="x", pady=(6, 0))
+        btns.pack(fill="x", pady=(10, 0))
         self.btn_eq_save = ttk.Button(btns, text=t("eq_save_as"), command=self._save_eq_profile)
-        self.btn_eq_save.pack(side="left")
+        self.btn_eq_save.pack(side="left", expand=True, fill="x", padx=(0, 4))
         self.btn_eq_delete = ttk.Button(btns, text=t("scene_delete"), command=self._delete_eq_profile)
-        self.btn_eq_delete.pack(side="left", padx=(8, 0))
+        self.btn_eq_delete.pack(side="left", expand=True, fill="x", padx=(4, 0))
+
+    def _show_custom_panel(self, show: bool) -> None:
+        if show and not self.custom_frame.winfo_manager():
+            self.custom_frame.pack(fill="x")
+        elif not show and self.custom_frame.winfo_manager():
+            self.custom_frame.pack_forget()
+
+    def _on_theme_change(self, mode: str) -> None:
+        theme.apply(self.root, mode)
 
     def _reload_profiles(self) -> None:
         self._profiles = config.eq_profiles()
@@ -490,6 +495,7 @@ class App:
         return r990bt.clamp_gains([round(v.get()) for v in self.band_vars])
 
     def _on_custom_selected(self) -> None:
+        self._show_custom_panel(True)
         gains = self._state.custom_gains if any(self._state.custom_gains) else self._profiles.get(
             self.eq_profile_var.get() or "Flat", (0,) * 6)
         self._set_band_vars(gains)
@@ -508,9 +514,8 @@ class App:
         self.controller.set_custom_eq(self._current_bands(), self.eq_profile_var.get() or None)
 
     def _save_eq_profile(self) -> None:
-        from tkinter import simpledialog
-
-        name = simpledialog.askstring(t("eq_save_as"), t("eq_name_prompt"), parent=self.root)
+        name = theme.ask_string(self.root, t("eq_save_as"), t("eq_name_prompt"),
+                                ok_text=t("save"), cancel_text=t("cancel"))
         if not name:
             return
         config.save_eq_profile(name.strip(), self._current_bands())
@@ -557,8 +562,8 @@ class App:
             return
         win = tk.Toplevel(self.root)
         win.title(t("scenes_title"))
-        win.configure(bg=BG)
         win.resizable(False, False)
+        theme.style_window(win)
         self._scenes_window = win
         body = ttk.Frame(win, padding=(20, 16, 20, 18))
         body.pack(fill="both", expand=True)
@@ -569,8 +574,13 @@ class App:
 
         left = ttk.Frame(body)
         left.pack(side="left", fill="y")
+        pal = theme.palette()
         listbox = tk.Listbox(left, height=8, width=18, exportselection=False, activestyle="none",
-                             font=("Segoe UI", 10), relief="solid", bd=1, highlightthickness=0)
+                             font="SunValleyBodyFont" if theme.sv_ttk else ("Segoe UI", 10),
+                             relief="flat", bd=0, highlightthickness=1,
+                             highlightbackground=pal["border"], highlightcolor=pal["accent"],
+                             bg=pal["field"], fg=pal["fg"], selectbackground=pal["accent"],
+                             selectforeground="#000000" if theme.mode() == "dark" else "#ffffff")
         listbox.pack(fill="y", expand=True)
         lbtn = ttk.Frame(left)
         lbtn.pack(fill="x", pady=(6, 0))
@@ -733,8 +743,8 @@ class App:
         text = t("update_available", version=result.version)
         self._set_update_status(text)
         self.update_msg.set(text)
-        if not self.update_bar.winfo_ismapped():
-            self.update_bar.pack(fill="x", pady=(0, 14), before=self.input_label)
+        if not self.update_bar.winfo_manager():
+            self.update_bar.pack(fill="x", pady=(0, 8), before=self.input_card)
         if self._tray_visible() and not self.root.winfo_viewable() and not manual:
             try:
                 self.tray.notify(text, "Edifier R990BT")
@@ -755,8 +765,8 @@ class App:
         win = tk.Toplevel(self.root)
         self._update_window = win
         win.title(t("update_title"))
-        win.configure(bg=BG)
         win.transient(self.root)
+        theme.style_window(win)
         body = ttk.Frame(win, padding=(20, 16, 20, 18))
         body.pack(fill="both", expand=True)
         ttk.Label(body, text=t("update_heading", version=release.version), style="Title.TLabel").pack(anchor="w")
@@ -764,8 +774,10 @@ class App:
 
         box = ttk.Frame(body)
         box.pack(fill="both", expand=True)
-        text = tk.Text(box, width=56, height=16, wrap="word", relief="solid", bd=1, highlightthickness=0,
-                       font=("Segoe UI", 10), bg="white", fg=FG, padx=10, pady=8, cursor="arrow")
+        pal = theme.palette()
+        text = tk.Text(box, width=56, height=16, wrap="word", relief="flat", bd=0, highlightthickness=1,
+                       highlightbackground=pal["border"], font=("Segoe UI", 10), bg=pal["field"], fg=pal["fg"],
+                       padx=12, pady=10, cursor="arrow")
         scroll = ttk.Scrollbar(box, orient="vertical", command=text.yview)
         text.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
@@ -785,7 +797,7 @@ class App:
                 updater.open_page(release.page_url)
 
         ttk.Button(brow, text=t("update_now") if can_install else t("update_download"),
-                   command=install).pack(side="right", padx=(0, 8))
+                   style="Accent.TButton", command=install).pack(side="right", padx=(0, 8))
         ttk.Button(brow, text=t("update_github"), command=lambda: updater.open_page(release.page_url)).pack(side="left")
 
     def _install_update(self, release) -> None:
@@ -864,14 +876,16 @@ class App:
                 return
             config.set_values(web_enabled=True, web_key=key, web_port=port)
             self.web_url_var.set(self.web.url)
-            self.btn_qr.state(["!disabled"])
+            if self.btn_qr is not None and self.btn_qr.winfo_exists():
+                self.btn_qr.state(["!disabled"])
         else:
             if self.web:
                 self.web.stop()
                 self.web = None
             config.set_values(web_enabled=False)
             self.web_url_var.set("")
-            self.btn_qr.state(["disabled"])
+            if self.btn_qr is not None and self.btn_qr.winfo_exists():
+                self.btn_qr.state(["disabled"])
             if self._qr_window is not None:
                 self._qr_window.destroy()
                 self._qr_window = None
@@ -884,6 +898,7 @@ class App:
             return
         win = tk.Toplevel(self.root)
         win.title(t("qr_title"))
+        theme.style_window(win)
         win.configure(bg="white")
         win.resizable(False, False)
         url = self.web.url
@@ -896,8 +911,25 @@ class App:
             tk.Label(win, image=win._photo, bg="white").pack(padx=16, pady=(16, 8))
         except Exception:
             pass
-        tk.Label(win, text=url, bg="white", fg=FG, font=("Segoe UI", 9)).pack(padx=16, pady=(0, 16))
+        tk.Label(win, text=url, bg="white", fg="#1c1c1c", font=("Segoe UI", 9)).pack(padx=16, pady=(0, 16))
         self._qr_window = win
+
+    def _setting_row(self, parent, title: str, desc: str | None = None, control=None, pady=(0, 0)):
+        """A Windows 11 settings row: title (and description) left, control right."""
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=pady)
+        text = ttk.Frame(row)
+        text.pack(side="left", fill="x", expand=True)
+        ttk.Label(text, text=title, wraplength=230).pack(anchor="w")
+        if desc:
+            ttk.Label(text, text=desc, style="Muted.TLabel", wraplength=230).pack(anchor="w", pady=(1, 0))
+        widget = control(row) if control else None
+        if widget is not None:
+            widget.pack(side="right", padx=(12, 0))
+        return widget
+
+    def _switch(self, var: tk.BooleanVar, command):
+        return lambda parent: ttk.Checkbutton(parent, variable=var, command=command, style="Switch.TCheckbutton")
 
     def _show_settings(self) -> None:
         if self._settings_window is not None and self._settings_window.winfo_exists():
@@ -905,17 +937,22 @@ class App:
             return
         win = tk.Toplevel(self.root)
         win.title(t("settings_title"))
-        win.configure(bg=BG)
         win.resizable(False, False)
-        body = ttk.Frame(win, padding=(20, 16, 20, 18))
+        theme.style_window(win)
+        body = ttk.Frame(win, padding=(16, 14, 16, 16))
         body.pack(fill="both", expand=True)
+        left = ttk.Frame(body, width=330)
+        left.pack(side="left", fill="y", anchor="n")
+        right = ttk.Frame(body, width=330)
+        right.pack(side="left", fill="y", anchor="n", padx=(12, 0))
 
-        ttk.Label(body, text=t("speaker_section"), style="Section.TLabel").pack(anchor="w")
-        ttk.Label(body, text=t("speaker_name")).pack(anchor="w", pady=(8, 0))
-        row = ttk.Frame(body)
+        # --- Speaker ---
+        card = self._card(left, t("speaker_section").capitalize())
+        ttk.Label(card, text=t("speaker_name")).pack(anchor="w")
+        row = ttk.Frame(card)
         row.pack(fill="x", pady=(6, 0))
         name_var = tk.StringVar(value=self._state.name or "")
-        entry = ttk.Entry(row, textvariable=name_var, width=30)
+        entry = ttk.Entry(row, textvariable=name_var, width=24)
         entry.pack(side="left", fill="x", expand=True)
         msg_var = tk.StringVar(value="")
 
@@ -932,25 +969,39 @@ class App:
 
         save_btn = ttk.Button(row, text=t("save"), command=save)
         save_btn.pack(side="left", padx=(8, 0))
-        ttk.Label(body, text=t("name_hint"), style="Muted.TLabel", wraplength=320).pack(anchor="w", pady=(4, 0))
-        ttk.Label(body, textvariable=msg_var, style="Muted.TLabel", wraplength=320).pack(anchor="w", pady=(4, 0))
-
+        ttk.Label(card, text=t("name_hint"), style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
+        ttk.Label(card, textvariable=msg_var, style="Muted.TLabel", wraplength=300).pack(anchor="w")
         tone_var = tk.BooleanVar(value=bool(self._state.prompt_tone))
-        tone = ttk.Checkbutton(
-            body, text=t("prompt_tone"), variable=tone_var,
-            command=lambda: self.controller.set_prompt_tone(tone_var.get()),
-        )
-        tone.pack(anchor="w", pady=(12, 0))
+        tone = self._setting_row(card, t("prompt_tone"), control=self._switch(
+            tone_var, lambda: self.controller.set_prompt_tone(tone_var.get())), pady=(10, 0))
 
-        ttk.Separator(body).pack(fill="x", pady=(18, 12))
-        ttk.Label(body, text=t("app_section"), style="Section.TLabel").pack(anchor="w")
+        # --- PC audio (auto-mute keep-alive) ---
+        card = self._card(left, t("pc_audio_section"))
+        ka_check = self._setting_row(card, t("keepalive"), t("keepalive_hint"),
+                                     control=self._switch(self.ka_var, self._on_keepalive_ui))
+        ka_level = self._setting_row(card, t("level"), control=lambda p: ttk.Combobox(
+            p, textvariable=self.ka_level_var, state="readonly", width=9,
+            values=[f"{level} dB" for level in keepalive.LEVELS_DB]), pady=(8, 0))
+        ka_level.bind("<<ComboboxSelected>>", lambda e: self._on_keepalive_ui())
+        if not keepalive.available():
+            ka_check.state(["disabled"])
+            ka_level.state(["disabled"])
 
+        # --- Phone remote over Wi-Fi ---
+        card = self._card(left, t("phone").capitalize())
+        self._setting_row(card, t("phone_enable"), control=self._switch(self.web_var, self._on_web_ui))
+        wrow = ttk.Frame(card)
+        wrow.pack(fill="x", pady=(8, 0))
+        ttk.Entry(wrow, textvariable=self.web_url_var, state="readonly").pack(side="left", fill="x", expand=True)
+        self.btn_qr = ttk.Button(wrow, text=t("show_qr"), command=self._show_qr)
+        self.btn_qr.pack(side="left", padx=(8, 0))
+        self.btn_qr.state(["!disabled"] if self.web else ["disabled"])
+
+        # --- App ---
+        card = self._card(right, t("app_section").capitalize())
         autostart_var = tk.BooleanVar(value=autostart.is_enabled())
-        autostart_check = ttk.Checkbutton(
-            body, text=t("autostart"), variable=autostart_var,
-            command=lambda: autostart_var.set(autostart.set_enabled(autostart_var.get())),
-        )
-        autostart_check.pack(anchor="w", pady=(8, 0))
+        autostart_check = self._setting_row(card, t("autostart"), control=self._switch(
+            autostart_var, lambda: autostart_var.set(autostart.set_enabled(autostart_var.get()))))
         if not autostart.available():
             autostart_check.state(["disabled"])
 
@@ -968,39 +1019,38 @@ class App:
             min_check.state(sub)
             close_check.state(sub)
 
-        tray_check = ttk.Checkbutton(body, text=t("tray_icon"), variable=tray_var, command=apply_tray)
-        tray_check.pack(anchor="w", pady=(6, 0))
-        min_check = ttk.Checkbutton(body, text=t("minimize_to_tray"), variable=min_var, command=apply_tray)
-        min_check.pack(anchor="w", padx=(22, 0), pady=(4, 0))
-        close_check = ttk.Checkbutton(body, text=t("close_to_tray"), variable=close_var, command=apply_tray)
-        close_check.pack(anchor="w", padx=(22, 0), pady=(4, 0))
-        ttk.Label(body, text=t("app_hint"), style="Muted.TLabel", wraplength=320).pack(anchor="w", pady=(6, 0))
-
-        auto_var = tk.BooleanVar(value=bool(config.get("auto_update", True)))
-        ttk.Checkbutton(
-            body, text=t("auto_update"), variable=auto_var,
-            command=lambda: config.set_values(auto_update=auto_var.get()),
-        ).pack(anchor="w", pady=(12, 0))
-        urow = ttk.Frame(body)
-        urow.pack(fill="x", pady=(6, 0))
-        update_status = tk.StringVar(value=t("version", version=__version__))
-        ttk.Label(urow, textvariable=update_status, style="Muted.TLabel", wraplength=200).pack(side="left")
-
-        def check_now() -> None:
-            update_btn.state(["disabled"])
-            update_status.set(t("update_checking"))
-            self._check_updates(manual=True)
-
-        update_btn = ttk.Button(urow, text=t("update_check"), command=check_now)
-        update_btn.pack(side="right")
-        win._update_status = update_status
-        win._update_btn = update_btn
+        tray_check = self._setting_row(card, t("tray_icon"), control=self._switch(tray_var, apply_tray), pady=(10, 0))
+        min_check = self._setting_row(card, t("minimize_to_tray"), control=self._switch(min_var, apply_tray),
+                                      pady=(10, 0))
+        close_check = self._setting_row(card, t("close_to_tray"), control=self._switch(close_var, apply_tray),
+                                        pady=(10, 0))
+        ttk.Label(card, text=t("app_hint"), style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(10, 0))
         if self.tray is None:
             for w in (tray_check, min_check, close_check):
                 w.state(["disabled"])
         elif not tray_var.get():
             min_check.state(["disabled"])
             close_check.state(["disabled"])
+
+        # --- Updates ---
+        card = self._card(right, t("updates_section"))
+        auto_var = tk.BooleanVar(value=bool(config.get("auto_update", True)))
+        self._setting_row(card, t("auto_update"), control=self._switch(
+            auto_var, lambda: config.set_values(auto_update=auto_var.get())))
+        update_status = tk.StringVar(value=t("version", version=__version__))
+
+        def check_now() -> None:
+            update_btn.state(["disabled"])
+            update_status.set(t("update_checking"))
+            self._check_updates(manual=True)
+
+        urow = ttk.Frame(card)
+        urow.pack(fill="x", pady=(10, 0))
+        ttk.Label(urow, textvariable=update_status, style="Muted.TLabel", wraplength=180).pack(side="left")
+        update_btn = ttk.Button(urow, text=t("update_check"), command=check_now)
+        update_btn.pack(side="right")
+        win._update_status = update_status
+        win._update_btn = update_btn
 
         win._name_msg = msg_var
         win._name_entry = entry
@@ -1070,6 +1120,8 @@ def self_test() -> int:
     from bleak import BleakClient, BleakScanner  # noqa: F401
 
     import qrcode  # noqa: F401
+    import sv_ttk  # noqa: F401  (Windows 11 theme; the build must bundle its Tcl files)
+    import darkdetect  # noqa: F401
 
     from . import web  # noqa: F401
 
@@ -1082,6 +1134,8 @@ def self_test() -> int:
         import bleak.backends.winrt.client  # noqa: F401
         import bleak.backends.winrt.scanner  # noqa: F401
     make_icon_image()
+    if not (Path(sv_ttk.__file__).with_name("sv.tcl")).exists():
+        return 3
     if sys.platform == "win32" and pystray is None:
         return 2
     return 0

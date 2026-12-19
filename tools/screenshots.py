@@ -15,6 +15,7 @@ from pathlib import Path
 
 os.environ["APPDATA"] = tempfile.mkdtemp()  # don't touch the real config
 os.environ.setdefault("EDIFIER_LANG", "en")
+os.environ.setdefault("EDIFIER_THEME", "light")  # independent of the runner's setting
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -39,6 +40,8 @@ class FakeController:
         self.state = State(
             status=t("connected", name="EDIFIER R990BT"), connected=True, name="EDIFIER R990BT",
             source=1, volume=9, eq=0, prompt_tone=True,
+            eq_mode="custom", custom_gains=(2, 1, -1, 0, 1, 2), custom_name="Rock",
+            track_title="Creep", track_artist="Radiohead",
         )
 
     def start(self) -> None:
@@ -79,17 +82,20 @@ root.attributes("-topmost", True)
 
 
 def step1() -> None:
-    grab(root, "window-main.png")
     app._show_settings()
     win = app._settings_window
-    # Same height as the main window, so both images line up in the README.
     win.update()
-    win.geometry(f"{win.winfo_width()}x{root.winfo_height()}+520+40")
+    root.update()
+    # Same height for both, so the images line up in the README (never crop either).
+    height = max(win.winfo_height(), root.winfo_height())
+    root.geometry(f"{root.winfo_width()}x{height}+40+40")
+    win.geometry(f"{win.winfo_width()}x{height}+{root.winfo_width() + 80}+40")
     win.attributes("-topmost", True)
     root.after(1500, lambda: step2(win))
 
 
 def step2(win) -> None:
+    grab(root, "window-main.png")
     grab(win, "window-settings.png")
     app._quit()
 
