@@ -169,11 +169,12 @@ class App:
 
     def _card(self, parent, title: str | None = None, right=None):
         """A Fluent card: rounded border, optional heading row. Returns the body frame."""
-        card = ttk.Frame(parent, style="Card.TFrame", padding=(14, 8, 14, 10))
-        card.pack(fill="x", pady=(0, 6))
+        card = ttk.Frame(parent, style="Card.TFrame", padding=(14, 7, 14, 9))
+        card.pack(fill="x", pady=(0, 5))
         if title:
             head = ttk.Frame(card)
             head.pack(fill="x", pady=(0, 6))
+            card.head = head
             ttk.Label(head, text=title, style="Section.TLabel").pack(side="left")
             if right is not None:
                 right(head).pack(side="right")
@@ -201,7 +202,6 @@ class App:
         ttk.Label(header, textvariable=self.status_var, style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
         self.now_var = tk.StringVar(value="")
         self.now_label = ttk.Label(header, textvariable=self.now_var, style="Muted.TLabel", wraplength=300)
-        self.now_label.pack(anchor="w")
 
         # Shown only when a newer release is found.
         self.update_bar = ttk.Frame(frame, style="Card.TFrame", padding=(14, 10, 14, 10))
@@ -417,6 +417,10 @@ class App:
             self.eq_var.set(st.eq if st.eq is not None else -1)
         now = " - ".join(x for x in (st.track_title, st.track_artist) if x)
         self.now_var.set(t("now_playing", track=now) if now else "")
+        if now and not self.now_label.winfo_manager():
+            self.now_label.pack(anchor="w")
+        elif not now and self.now_label.winfo_manager():
+            self.now_label.pack_forget()
         self.timer_var.set(timer_label(st.sleep_timer_min) if st.sleep_timer_min else t("timer_off"))
         self.volume_scale.configure(to=st.volume_max)
         if st.volume is not None and not self._dragging_volume:
@@ -440,9 +444,8 @@ class App:
     def _build_custom_eq(self, parent) -> None:
         # Packed by _show_custom_panel only while the custom EQ is active.
         self.custom_frame = ttk.Frame(parent)
-        top = ttk.Frame(self.custom_frame)
-        top.pack(fill="x", pady=(10, 0))
-        ttk.Label(top, text=t("eq_profile"), style="Muted.TLabel").pack(side="left")
+        # Profile picker and save/delete sit in the card's title row in custom mode.
+        top = self.eq_profile_bar = ttk.Frame(parent.head)
         self.btn_eq_delete = ttk.Button(top, text=theme.icon("delete"), style="Icon.TButton",
                                         command=self._delete_eq_profile)
         self.btn_eq_delete.pack(side="right")
@@ -452,8 +455,8 @@ class App:
         self.btn_eq_save.pack(side="right", padx=(4, 4))
         theme.tooltip(self.btn_eq_save, t("eq_save_as"))
         self.eq_profile_var = tk.StringVar(value="")
-        self.eq_profile_box = ttk.Combobox(top, textvariable=self.eq_profile_var, state="readonly", width=14)
-        self.eq_profile_box.pack(side="right", fill="x", expand=True, padx=(8, 0))
+        self.eq_profile_box = ttk.Combobox(top, textvariable=self.eq_profile_var, state="readonly", width=12)
+        self.eq_profile_box.pack(side="right")
         self.eq_profile_box.bind("<<ComboboxSelected>>", lambda e: self._on_profile_selected())
         self._reload_profiles()
 
@@ -466,7 +469,7 @@ class App:
             col.pack(side="left", expand=True, fill="x")
             var = tk.DoubleVar(value=0)
             scale = ttk.Scale(col, from_=r990bt.EQ_GAIN_LIMIT, to=-r990bt.EQ_GAIN_LIMIT,
-                              orient="vertical", length=96, variable=var,
+                              orient="vertical", length=78, variable=var,
                               command=lambda v, idx=i: self._on_band_drag(idx))
             scale.pack()
             scale.bind("<ButtonPress-1>", lambda e: setattr(self, "_dragging_band", True))
@@ -479,8 +482,10 @@ class App:
 
     def _show_custom_panel(self, show: bool) -> None:
         if show and not self.custom_frame.winfo_manager():
+            self.eq_profile_bar.pack(side="right")
             self.custom_frame.pack(fill="x")
         elif not show and self.custom_frame.winfo_manager():
+            self.eq_profile_bar.pack_forget()
             self.custom_frame.pack_forget()
 
     def _on_theme_change(self, mode: str) -> None:
