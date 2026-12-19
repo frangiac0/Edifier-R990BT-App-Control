@@ -1,4 +1,4 @@
-# edifier-r990bt-control
+# Edifier-R990BT-App-Control
 
 Control an **Edifier R990BT** speaker from a Windows PC over Bluetooth LE: input, volume, EQ and more, without touching the rear knob or the phone app.
 
