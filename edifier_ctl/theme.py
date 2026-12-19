@@ -63,7 +63,7 @@ def is_windows_11() -> bool:
 
 
 # Glyphs from Segoe Fluent Icons (Windows 11) / Segoe MDL2 Assets (Windows 10).
-_ICONS = {"settings": ("\ue713", "\u2699")}
+_ICONS = {"settings": ("\ue713", "\u2699"), "save": ("\ue74e", "+"), "delete": ("\ue74d", "\u2212")}
 
 
 def icon_font() -> str | None:
@@ -85,8 +85,17 @@ def apply(root: tk.Tk, which: str | None = None) -> None:
     style = ttk.Style(root)
     if sv_ttk is not None:
         sv_ttk.set_theme(_current, root)
+        # sv-ttk sets the base colours and font from a <<ThemeChanged>> binding,
+        # which does not always fire before the window is drawn (seen on Windows):
+        # run it now so frames and labels never keep Tk's default grey.
+        try:
+            root.tk.call("configure_colors")
+        except tk.TclError:
+            pass
         body, strong = "SunValleyBodyFont", "SunValleyBodyStrongFont"
         caption, title = "SunValleyCaptionFont", "SunValleySubtitleFont"
+        style.configure(".", background=p["bg"], foreground=p["fg"], troughcolor=p["bg"],
+                        fieldbackground=p["bg"], font=body)
     else:
         body, strong = ("Segoe UI", 10), ("Segoe UI Semibold", 10)
         caption, title = ("Segoe UI", 9), ("Segoe UI Semibold", 14)
@@ -190,3 +199,40 @@ def ask_string(parent: tk.Misc, title: str, prompt: str, initial: str = "",
     win.grab_set()
     parent.wait_window(win)
     return result["value"]
+
+
+def tooltip(widget: tk.Widget, text: str, delay_ms: int = 500) -> None:
+    """Show a small themed tooltip while hovering an icon-only button."""
+    state: dict = {"job": None, "tip": None}
+
+    def show() -> None:
+        state["job"] = None
+        if state["tip"] is not None:
+            return
+        p = palette()
+        tip = tk.Toplevel(widget)
+        tip.wm_overrideredirect(True)
+        tip.configure(bg=p["border"])
+        tk.Label(tip, text=text, bg=p["field"], fg=p["fg"], padx=8, pady=4,
+                 font="SunValleyCaptionFont" if sv_ttk else ("Segoe UI", 9)).pack(padx=1, pady=1)
+        x = widget.winfo_rootx() + widget.winfo_width() // 2
+        y = widget.winfo_rooty() + widget.winfo_height() + 6
+        tip.update_idletasks()
+        tip.wm_geometry(f"+{x - tip.winfo_width() // 2}+{y}")
+        state["tip"] = tip
+
+    def hide(_event=None) -> None:
+        if state["job"] is not None:
+            widget.after_cancel(state["job"])
+            state["job"] = None
+        if state["tip"] is not None:
+            state["tip"].destroy()
+            state["tip"] = None
+
+    def enter(_event=None) -> None:
+        hide()
+        state["job"] = widget.after(delay_ms, show)
+
+    widget.bind("<Enter>", enter, add="+")
+    widget.bind("<Leave>", hide, add="+")
+    widget.bind("<ButtonPress>", hide, add="+")

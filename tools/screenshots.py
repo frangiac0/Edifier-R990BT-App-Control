@@ -77,7 +77,7 @@ def grab(widget, name: str) -> None:
 
 app = gui.App()
 root = app.root
-root.geometry("+40+40")
+root.geometry("+20+20")
 root.attributes("-topmost", True)
 
 
@@ -86,16 +86,26 @@ def step1() -> None:
     win = app._settings_window
     win.update()
     root.update()
-    # Same height for both, so the images line up in the README (never crop either).
+    # Same height for both so the images line up in the README; never taller than
+    # the screen (GitHub's runners use 1024x768) and never shorter than either.
     height = max(win.winfo_height(), root.winfo_height())
-    root.geometry(f"{root.winfo_width()}x{height}+40+40")
-    win.geometry(f"{win.winfo_width()}x{height}+{root.winfo_width() + 80}+40")
-    win.attributes("-topmost", True)
-    root.after(1500, lambda: step2(win))
+    print("natural heights: main", root.winfo_height(), "settings", win.winfo_height())
+    root.geometry(f"{root.winfo_width()}x{height}+20+20")
+    win.geometry(f"{win.winfo_width()}x{height}+20+20")
+    win.withdraw()  # one window at a time: the screen is too small for both
+    root.lift()
+    root.after(1200, lambda: step2(win))
 
 
 def step2(win) -> None:
     grab(root, "window-main.png")
+    win.deiconify()
+    win.attributes("-topmost", True)
+    win.lift()
+    root.after(1200, lambda: step3(win))
+
+
+def step3(win) -> None:
     grab(win, "window-settings.png")
     app._quit()
 

@@ -169,11 +169,11 @@ class App:
 
     def _card(self, parent, title: str | None = None, right=None):
         """A Fluent card: rounded border, optional heading row. Returns the body frame."""
-        card = ttk.Frame(parent, style="Card.TFrame", padding=(14, 10, 14, 12))
-        card.pack(fill="x", pady=(0, 8))
+        card = ttk.Frame(parent, style="Card.TFrame", padding=(14, 8, 14, 10))
+        card.pack(fill="x", pady=(0, 6))
         if title:
             head = ttk.Frame(card)
-            head.pack(fill="x", pady=(0, 8))
+            head.pack(fill="x", pady=(0, 6))
             ttk.Label(head, text=title, style="Section.TLabel").pack(side="left")
             if right is not None:
                 right(head).pack(side="right")
@@ -187,13 +187,14 @@ class App:
 
         # Header: name with connect and settings on the right; status and track below.
         header = ttk.Frame(frame)
-        header.pack(fill="x", pady=(0, 10))
+        header.pack(fill="x", pady=(0, 8))
         top = ttk.Frame(header)
         top.pack(fill="x")
         ttk.Label(top, text="Edifier R990BT", style="Title.TLabel").pack(side="left")
         self.btn_settings = ttk.Button(top, text=theme.icon("settings"), style="Icon.TButton",
                                        command=self._show_settings)
         self.btn_settings.pack(side="right")
+        theme.tooltip(self.btn_settings, t("settings").rstrip(".").rstrip("…"))
         if sys.platform == "win32":
             ttk.Button(top, text=connect_audio_label(), command=open_connect_flyout).pack(side="right", padx=(0, 6))
         self.status_var = tk.StringVar(value=self._state.status)
@@ -280,7 +281,7 @@ class App:
         self.timer_box.pack(side="right")
         self.timer_box.bind("<<ComboboxSelected>>", lambda e: self._on_timer_ui())
         brow = ttk.Frame(card)
-        brow.pack(fill="x", pady=(10, 0))
+        brow.pack(fill="x", pady=(8, 0))
         self.btn_pair = ttk.Button(brow, text=t("pair"), command=self._confirm_pair)
         self.btn_pair.pack(side="left", expand=True, fill="x", padx=(0, 4))
         self.btn_power = ttk.Button(brow, text=t("power_off"), command=self._confirm_power_off)
@@ -440,16 +441,24 @@ class App:
         # Packed by _show_custom_panel only while the custom EQ is active.
         self.custom_frame = ttk.Frame(parent)
         top = ttk.Frame(self.custom_frame)
-        top.pack(fill="x", pady=(12, 0))
+        top.pack(fill="x", pady=(10, 0))
         ttk.Label(top, text=t("eq_profile"), style="Muted.TLabel").pack(side="left")
+        self.btn_eq_delete = ttk.Button(top, text=theme.icon("delete"), style="Icon.TButton",
+                                        command=self._delete_eq_profile)
+        self.btn_eq_delete.pack(side="right")
+        theme.tooltip(self.btn_eq_delete, t("scene_delete"))
+        self.btn_eq_save = ttk.Button(top, text=theme.icon("save"), style="Icon.TButton",
+                                      command=self._save_eq_profile)
+        self.btn_eq_save.pack(side="right", padx=(4, 4))
+        theme.tooltip(self.btn_eq_save, t("eq_save_as"))
         self.eq_profile_var = tk.StringVar(value="")
-        self.eq_profile_box = ttk.Combobox(top, textvariable=self.eq_profile_var, state="readonly", width=18)
-        self.eq_profile_box.pack(side="right")
+        self.eq_profile_box = ttk.Combobox(top, textvariable=self.eq_profile_var, state="readonly", width=14)
+        self.eq_profile_box.pack(side="right", fill="x", expand=True, padx=(8, 0))
         self.eq_profile_box.bind("<<ComboboxSelected>>", lambda e: self._on_profile_selected())
         self._reload_profiles()
 
         bands = ttk.Frame(self.custom_frame)
-        bands.pack(fill="x", pady=(10, 0))
+        bands.pack(fill="x", pady=(8, 0))
         self.band_vars = []
         self.band_scales = []
         for i, hz in enumerate(r990bt.EQ_BANDS_HZ):
@@ -457,7 +466,7 @@ class App:
             col.pack(side="left", expand=True, fill="x")
             var = tk.DoubleVar(value=0)
             scale = ttk.Scale(col, from_=r990bt.EQ_GAIN_LIMIT, to=-r990bt.EQ_GAIN_LIMIT,
-                              orient="vertical", length=110, variable=var,
+                              orient="vertical", length=96, variable=var,
                               command=lambda v, idx=i: self._on_band_drag(idx))
             scale.pack()
             scale.bind("<ButtonPress-1>", lambda e: setattr(self, "_dragging_band", True))
@@ -467,12 +476,6 @@ class App:
             self.band_vars.append(var)
             self.band_scales.append(scale)
 
-        btns = ttk.Frame(self.custom_frame)
-        btns.pack(fill="x", pady=(10, 0))
-        self.btn_eq_save = ttk.Button(btns, text=t("eq_save_as"), command=self._save_eq_profile)
-        self.btn_eq_save.pack(side="left", expand=True, fill="x", padx=(0, 4))
-        self.btn_eq_delete = ttk.Button(btns, text=t("scene_delete"), command=self._delete_eq_profile)
-        self.btn_eq_delete.pack(side="left", expand=True, fill="x", padx=(4, 0))
 
     def _show_custom_panel(self, show: bool) -> None:
         if show and not self.custom_frame.winfo_manager():
