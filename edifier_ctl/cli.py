@@ -230,6 +230,21 @@ async def cmd_pair(args) -> None:
         out("Connect the new device to EDIFIER R990BT. Control commands work again in a minute or two.")
 
 
+async def cmd_media(args) -> None:
+    """Playback control of the phone or PC playing over Bluetooth (AVRCP, 0xC2)."""
+    address = await resolve_address(args.address)
+    async with EdifierClient(address, on_frame=show_frame) as client:
+        action = args.action
+        if action == "toggle":
+            state = await client.request(p.OP_A2DP_STATE)
+            streaming = bool(state and state.payload and state.payload[0] == r990bt.A2DP_STREAMING)
+            action = "pause" if streaming else "play"
+        frame = p.build(p.OP_MEDIA, bytes([r990bt.MEDIA_CODES[action]]))
+        out(f"  -> {frame.hex(' ').upper()}  ({action})")
+        await client.send_raw(frame)
+        await asyncio.sleep(1.0)
+
+
 async def cmd_timer(args) -> None:
     """Native scheduled power-off, handled by the speaker itself (no PC needed).
 
@@ -265,15 +280,15 @@ async def cmd_eq_custom(args) -> None:
     """Apply a 6-band custom EQ, from --gains or a saved/built-in --profile."""
     profiles = config.eq_profiles()
     if args.list:
-        out("EQ profiles (gains for 60/150/400/1k/4k/12k Hz):")
+        out("EQ profiles (dB at 60/150/400/1k/4k/12k Hz; range -3..+3 in 0.5 dB steps):")
         for name, gains in profiles.items():
-            out(f"  {name}: {', '.join(f'{g:+d}' for g in gains)}")
+            out(f"  {name}: {', '.join(r990bt.format_gain(g) for g in gains)}")
         return
     if args.gains:
         try:
-            gains = [int(x) for x in args.gains.replace(",", " ").split()]
+            gains = [float(x) for x in args.gains.replace(",", " ").split()]
         except ValueError:
-            out("--gains takes six integers, e.g. --gains 4,3,0,0,2,4")
+            out("--gains takes six values in dB (-3..+3, 0.5 steps), e.g. --gains 2.5,1.5,-1,0,1.5,2")
             raise SystemExit(2)
         if len(gains) != len(r990bt.EQ_BANDS_HZ):
             out(f"--gains needs exactly {len(r990bt.EQ_BANDS_HZ)} values.")
@@ -295,12 +310,13 @@ async def cmd_eq_custom(args) -> None:
         out(f"Saved profile '{args.save}'.")
     address = await resolve_address(args.address)
     async with EdifierClient(address, on_frame=show_frame) as client:
-        out(f"Applying custom EQ: {', '.join(f'{g:+d}' for g in gains)}")
+        out(f"Applying custom EQ (dB): {', '.join(r990bt.format_gain(g) for g in gains)}")
         for opcode, payload in r990bt.custom_eq_frames(gains):
             await client.request(opcode, payload, timeout=1.0)
             await asyncio.sleep(0.05)
-    config.set_values(eq_mode="custom", custom_gains=list(gains), custom_name=name)
+    config.set_values(eq_mode="custom", custom_eq_db=list(gains), custom_name=name)
     out("Done. Select a preset (eq music|movie|game) to leave custom mode.")
+
 
 async def cmd_eq_test(args) -> None:
     """Experimental: check whether the firmware applies a custom EQ.
@@ -312,11 +328,10 @@ async def cmd_eq_test(args) -> None:
     """
     address = await resolve_address(args.address)
     # ConneX's custom-EQ sliders span about +/-6 dB; more than that clips the amp.
-    gain = max(-6, min(6, args.gain))
-    # 6 bands, 4 bytes each: band index, freq hi, freq lo, signed gain (dB).
+    gain = r990bt.clamp_gains([args.gain] * 6)[0]
+    # 6 bands, 4 bytes each: band index, freq hi, freq lo, gain step (6 = 0 dB).
     # A gentle, musical bass lift (no harsh treble cut) to check it sounds clean.
-    freqs = [60, 150, 400, 1000, 4000, 12000]
-    curve = [gain, max(1, gain - 1), max(0, gain - 2), 0, 0, 0]
+    curve = [gain, gain * 0.75, gain * 0.5, 0, 0, 0]
 
     out("Experimental custom-EQ test. This WRITES a custom EQ to the speaker,")
     out("then restores a preset. Play music now so you can hear any change.")
@@ -337,11 +352,11 @@ async def cmd_eq_test(args) -> None:
         if current:
             out(f"Current custom EQ: {current.payload.hex(' ').upper()}")
 
-        out(f"\nApplying a gentle bass lift (+{gain} dB region, clamped to +/-6)...")
-        for band, (freq, g) in enumerate(zip(freqs, curve)):
-            payload = bytes([band, (freq >> 8) & 0xFF, freq & 0xFF, g & 0xFF])
-            out(f"  -> band {band} @ {freq} Hz gain {g:+d}")
-            await client.request(p.OP_CUSTOM_EQ_SET, payload, timeout=1.0)
+        out(f"\nApplying a gentle bass lift ({r990bt.format_gain(gain)} dB, range -3..+3)...")
+        for (opcode, payload), freq, g in zip(r990bt.custom_eq_frames(curve), r990bt.EQ_BANDS_HZ,
+                                              r990bt.clamp_gains(curve)):
+            out(f"  -> band {payload[0]} @ {freq} Hz gain {r990bt.format_gain(g)} dB")
+            await client.request(opcode, payload, timeout=1.0)
             await asyncio.sleep(0.1)
 
         out("\nListen now. Does the sound change (much more bass, dull treble)?")
@@ -355,8 +370,8 @@ async def cmd_eq_test(args) -> None:
 
         out("Restoring...")
         # Flatten every band, then reselect the original preset.
-        for band, freq in enumerate(freqs):
-            await client.request(p.OP_CUSTOM_EQ_SET, bytes([band, (freq >> 8) & 0xFF, freq & 0xFF, 0]), timeout=1.0)
+        for opcode, payload in r990bt.custom_eq_frames([0] * 6):  # 0 dB on every band
+            await client.request(opcode, payload, timeout=1.0)
             await asyncio.sleep(0.05)
         await client.request(p.OP_EQ_SET, bytes([preset]))
         out(f"Preset {r990bt.EQ_PRESETS.get(preset, '?')} restored.")
@@ -399,6 +414,12 @@ _SPEAKER_CANDIDATES = [
     0xF0,  # tap_query (control-setting bus)
     0xF2,  # device_state_query
     0xF7,  # led_state_query
+    # Used by sibling models (M60/M90); the R990BT firmware does more than it declares.
+    0x7C,  # one_to_two_query (multipoint)
+    0xBB,  # sound_setting_query (channel / sound options)
+    0x05,  # beep_level_query
+    0x48,  # ldac_state_query
+    0x68,  # phone_audio_decoding_query (codec)
 ]
 LIKELY_QUERY_OPCODES = [
     o for o in _CONFIRMED + _SPEAKER_CANDIDATES
@@ -508,17 +529,20 @@ def build_parser() -> argparse.ArgumentParser:
                    help="required for --range: unknown opcodes could change the speaker")
     s.add_argument("--wait", type=float, default=1.0, help="seconds to wait for each reply")
 
+    s = command("media", "playback on the Bluetooth source: play, pause, toggle, next, previous", cmd_media)
+    s.add_argument("action", choices=["play", "pause", "toggle", "next", "previous"])
+
     s = command("timer", "native scheduled power-off: 'timer', 'timer 30', 'timer off'", cmd_timer)
     s.add_argument("value", nargs="?", help="minutes, or 'off' to cancel; omit to show")
 
     s = command("eq-custom", "apply a 6-band custom EQ (--gains a,b,.. or --profile NAME; --list; --save NAME)", cmd_eq_custom)
-    s.add_argument("--gains", help="six gains in dB, comma/space separated, e.g. 4,3,0,0,2,4")
+    s.add_argument("--gains", help="six gains in dB (-3..+3, 0.5 steps), e.g. 2.5,1.5,-1,0,1.5,2")
     s.add_argument("--profile", help="apply a saved or built-in profile by name")
     s.add_argument("--save", metavar="NAME", help="save the gains as a profile")
     s.add_argument("--list", action="store_true", help="list available profiles")
 
     s = command("eq-test", "experimental: test whether the firmware applies a custom EQ (writes, then restores)", cmd_eq_test)
-    s.add_argument("--gain", type=int, default=4, help="bass boost in dB, clamped to +/-6 (default 4)")
+    s.add_argument("--gain", type=float, default=2.0, help="bass boost in dB, -3..+3 (default 2)")
     s.add_argument("--hold", type=float, help="seconds to hold the test EQ before restoring (default: wait for Enter)")
     s.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
 

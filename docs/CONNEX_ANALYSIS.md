@@ -71,21 +71,35 @@ only offers the three fixed presets (Music/Movie/Game).
 
 The write side exists too: `custom_eq_set` (`0x44`) sets one band live, and
 `custom_eq_switch` (`0x46`) saves/activates a full custom EQ (band data + a
-date stamp + a UTF-8 name). **Whether the DSP actually applies these writes
-is untested** — a command surface being present does not prove the audio is
-affected. **Confirmed on hardware:** sending custom_eq_set (0x44) per band changes the sound (each band ACKs with `01`), so the DSP applies it. The gain byte is signed dB; ConneX's sliders span about +/-6 dB and more clips the amplifier. Reselecting a preset with eq_set (0xC4) restores normal sound.
+date stamp + a UTF-8 name). **Confirmed on hardware:** sending custom_eq_set
+(`0x44`) per band changes the sound (each band ACKs with `01`), so the DSP
+applies it. Reselecting a preset with eq_set (`0xC4`) restores normal sound.
 
-**Band format (confirmed).** The query (`0x43`) and each set (`0x44`) use
-4-byte bands: `band index`, `frequency` (2 bytes, big-endian Hz), `gain`
-(1 signed byte, dB). The R990BT stores the frequency per band, so it is
-configurable, not fixed. A clean working curve used band centres
-60 / 150 / 400 / 1000 / 4000 / 12000 Hz with gains within +/-6 dB. Writing a
-band via `0x44` takes effect live; reselecting a preset via `0xC4` leaves
-custom mode.
+**Band format.** The query (`0x43`) and each set (`0x44`) use 4-byte bands:
+`band index`, `frequency` (2 bytes, big-endian Hz), `gain`. The R990BT stores
+the frequency per band (unset until written; ConneX reads it from the speaker
+and has no defaults for this model), so it is configurable. This project uses
+60 / 150 / 400 / 1000 / 4000 / 12000 Hz. Writing a band via `0x44` takes
+effect live; reselecting a preset via `0xC4` leaves custom mode.
+
+**Gain encoding.** For EQ type 2 (the first byte of the `0x43` reply on the
+R990BT) ConneX labels the gain as `(value - 6) / 2` dB: the byte is a slider
+step from 0 to 12, **6 is 0 dB**, each step is 0.5 dB, so the range is
+**-3 to +3 dB** (`DiyAdtAbstract.getProgressTxt`; M60/M90 projects report the
+same range). It is not a signed dB value. Versions 1.2 and 1.3 of this app got
+this wrong: negative gains went out as `0xFF`-like bytes, far out of range,
+which the speaker turns into distortion, and "flat" (all `00`) was really
+-3 dB on every band. Fixed in 1.4.
 
 **Bonus opcodes seen as notifications:** `0x01` `song_name_query` and `0x02`
 `singer_name_query` carry the currently playing track title and artist (UTF-8),
 pushed by the speaker over A2DP.
+
+**Playback control.** `0xC2` (`avrcp_set`) with one byte passes AVRCP commands
+to the device playing over Bluetooth: `00` play, `01` pause, `04` next, `05`
+previous (ConneX's `MusicBarHandler`). The speaker sends no state back for it;
+`0xC3` (`a2dp_query`, also pushed) reads `0D` while audio streams and `03` when
+paused, which is how the app picks play or pause.
 
 Also confirmed readable: `time_off_query` (`0xD3`) = `00 00` (internal sleep
 timer, off). Not implemented on this unit (no reply): `bass_sound_level_query`,

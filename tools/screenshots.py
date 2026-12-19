@@ -40,7 +40,7 @@ class FakeController:
         self.state = State(
             status=t("connected", name="EDIFIER R990BT"), connected=True, name="EDIFIER R990BT",
             source=1, volume=9, eq=0, prompt_tone=True,
-            eq_mode="custom", custom_gains=(2, 1, -1, 0, 1, 2), custom_name="Rock",
+            eq_mode="custom", custom_gains=(2.5, 1.5, -1, -0.5, 1.5, 2), custom_name="Rock",
             track_title="Creep", track_artist="Radiohead",
         )
 

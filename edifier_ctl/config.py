@@ -56,15 +56,41 @@ def set_values(**values) -> None:
 
 
 # --- Custom EQ profiles -------------------------------------------------------
-# Stored as {name: [6 gains]}. Built-in defaults are merged in when reading, so
-# new app versions can add profiles without overwriting the user's own.
+# Stored in dB as {name: [6 gains]} under "eq_profiles_db". Built-in defaults are
+# merged in when reading, so new app versions can add profiles without
+# overwriting the user's own. Versions 1.2/1.3 stored slider steps under
+# "eq_profiles"; those are converted once.
+
+def _migrate_eq(data: dict) -> bool:
+    from . import r990bt
+
+    changed = False
+    legacy = data.pop("eq_profiles", None)
+    if isinstance(legacy, dict):
+        profiles = dict(data.get("eq_profiles_db") or {})
+        for name, gains in legacy.items():
+            profiles.setdefault(str(name), list(r990bt.legacy_gains_to_db(gains)))
+        data["eq_profiles_db"] = profiles
+        changed = True
+    if "custom_gains" in data:
+        data.setdefault("custom_eq_db", list(r990bt.legacy_gains_to_db(data.pop("custom_gains"))))
+        changed = True
+    return changed
+
+
+def _load_eq() -> dict:
+    data = load_config()
+    if _migrate_eq(data):
+        save_config(data)
+    return data
+
 
 def eq_profiles() -> dict:
-    """All EQ profiles: built-in defaults plus the user's saved ones."""
+    """All EQ profiles (dB): built-in defaults plus the user's saved ones."""
     from . import r990bt
 
     profiles = {name: list(gains) for name, gains in r990bt.DEFAULT_EQ_PROFILES.items()}
-    saved = load_config().get("eq_profiles", {})
+    saved = _load_eq().get("eq_profiles_db", {})
     if isinstance(saved, dict):
         for name, gains in saved.items():
             profiles[str(name)] = list(r990bt.clamp_gains(gains))
@@ -74,16 +100,23 @@ def eq_profiles() -> dict:
 def save_eq_profile(name: str, gains) -> None:
     from . import r990bt
 
-    data = load_config()
-    profiles = dict(data.get("eq_profiles", {})) if isinstance(data.get("eq_profiles"), dict) else {}
+    data = _load_eq()
+    profiles = dict(data.get("eq_profiles_db") or {})
     profiles[name] = list(r990bt.clamp_gains(gains))
-    data["eq_profiles"] = profiles
+    data["eq_profiles_db"] = profiles
     save_config(data)
 
 
 def delete_eq_profile(name: str) -> None:
-    data = load_config()
-    profiles = data.get("eq_profiles")
+    data = _load_eq()
+    profiles = data.get("eq_profiles_db")
     if isinstance(profiles, dict) and name in profiles:
         del profiles[name]
         save_config(data)
+
+
+def custom_eq() -> tuple:
+    """The last custom EQ curve applied, in dB."""
+    from . import r990bt
+
+    return r990bt.clamp_gains(_load_eq().get("custom_eq_db", (0,) * len(r990bt.EQ_BANDS_HZ)))

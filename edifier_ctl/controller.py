@@ -37,11 +37,12 @@ class State:
     eq: int | None = None
     prompt_tone: bool | None = None
     eq_mode: str = "preset"          # "preset" or "custom"
-    custom_gains: tuple = (0, 0, 0, 0, 0, 0)
+    custom_gains: tuple = (0.0,) * 6  # dB
     custom_name: str | None = None
     track_title: str | None = None
     track_artist: str | None = None
     sleep_timer_min: int = 0        # speaker's native scheduled power-off (0 = off)
+    playing: bool | None = None     # Bluetooth audio streaming, from 0xC3
 
 
 class Controller:
@@ -59,7 +60,7 @@ class Controller:
         # Remember the last EQ mode so a saved custom curve is reapplied on connect.
         mode = config.get("eq_mode", "preset")
         if mode == "custom":
-            gains = r990bt.clamp_gains(config.get("custom_gains", (0,) * 6))
+            gains = config.custom_eq()
             self._state = replace(self._state, eq_mode="custom", custom_gains=gains,
                                   custom_name=config.get("custom_name"))
             self._apply_custom_on_connect = True
@@ -106,6 +107,10 @@ class Controller:
 
     def power_off(self) -> None:
         self._submit(self._do_power_off())
+
+    def media(self, action: str) -> None:
+        """'play', 'pause', 'next', 'previous' or 'toggle' (play/pause by current state)."""
+        self._submit(self._do_media(action))
 
     def set_sleep_timer(self, minutes: int) -> None:
         self._submit(self._do_set_sleep_timer(minutes))
@@ -203,6 +208,10 @@ class Controller:
             artist = frame.payload.decode("utf-8", "replace").strip() or None
             if artist != self._state.track_artist:
                 self._update(track_artist=artist)
+        elif frame.opcode == p.OP_A2DP_STATE and frame.header != p.HOST and frame.payload:
+            playing = frame.payload[0] == r990bt.A2DP_STREAMING
+            if playing != self._state.playing and self._hold.get("playing", 0) <= time.monotonic():
+                self._update(playing=playing)
 
     async def _request(self, opcode: int, payload: bytes = b"") -> p.Frame | None:
         assert self._lock is not None
@@ -223,6 +232,9 @@ class Controller:
         eq = await self._request(p.OP_EQ_GET)
         if eq and eq.payload:
             changes["eq"] = eq.payload[0]
+        a2dp = await self._request(p.OP_A2DP_STATE)
+        if a2dp and a2dp.payload:
+            changes["playing"] = a2dp.payload[0] == r990bt.A2DP_STREAMING
         tmr = await self._request(p.OP_TIMER_GET)
         if tmr and len(tmr.payload) >= 2:
             changes["sleep_timer_min"] = (tmr.payload[0] << 8) | tmr.payload[1]
@@ -283,6 +295,18 @@ class Controller:
         except Exception:
             pass
 
+    async def _do_media(self, action: str) -> None:
+        if action == "toggle":
+            action = "pause" if self._state.playing else "play"
+        code = r990bt.MEDIA_CODES.get(action)
+        if code is None or self._client is None:
+            return
+        async with self._lock:
+            await self._client.send_raw(p.build(p.OP_MEDIA, bytes([code])))
+        if action in ("play", "pause"):
+            self._hold["playing"] = time.monotonic() + HOLD_SECONDS
+            self._update(playing=action == "play")
+
     async def _do_set_sleep_timer(self, minutes: int) -> None:
         minutes = max(0, min(600, int(minutes)))
         if minutes:
@@ -320,7 +344,7 @@ class Controller:
         gains = r990bt.clamp_gains(gains)
         await self._send_custom_eq(gains)
         self._apply_custom_on_connect = True
-        config.set_values(eq_mode="custom", custom_gains=list(gains), custom_name=name)
+        config.set_values(eq_mode="custom", custom_eq_db=list(gains), custom_name=name)
         self._update(eq_mode="custom", custom_gains=gains, custom_name=name)
 
     async def _shutdown(self) -> None:

@@ -46,6 +46,8 @@
   .bands input[type=range] { writing-mode:vertical-lr; direction:rtl; width:28px; height:100px; accent-color:var(--chip-on); }
   .bands .band small { color:var(--muted); font-size:11px; }
   #nowplaying { margin:-6px 0 10px; min-height:16px; }
+  .media { display:flex; gap:8px; margin:-2px 0 14px; }
+  .media button { flex:1; font-size:20px; padding:10px 0; }
   footer { margin-top:28px; color:var(--muted); font-size:12px; text-align:center; }
   footer a { color:inherit; }
 </style>
@@ -55,6 +57,11 @@
   <h1>Edifier R990BT</h1>
   <div id="status"></div>
   <div id="nowplaying" class="hint"></div>
+  <div class="media" id="media" hidden>
+    <button id="m-prev" aria-label="Previous">⏮</button>
+    <button id="m-play" aria-label="Play/pause">▶</button>
+    <button id="m-next" aria-label="Next">⏭</button>
+  </div>
 
   <button id="connect" class="primary"></button>
   <div id="unsupported"></div>
@@ -171,14 +178,20 @@ const NOTIFY = "48090001-1a48-11e9-ab14-d663bd873d93";
 const WRITE = "48090002-1a48-11e9-ab14-d663bd873d93";
 const OP = { SRC_GET: 0x61, SRC_SET: 0x62, VOL_GET: 0x66, VOL_SET: 0x67, EQ_GET: 0xD5, EQ_SET: 0xC4,
   OFF: 0xCE, PAIR: 0xCD, CUSTOM_SET: 0x44, SONG: 0x01, SINGER: 0x02,
-  TIMER_SET: 0xD1, TIMER_CANCEL: 0xD2, TIMER_GET: 0xD3 };
+  TIMER_SET: 0xD1, TIMER_CANCEL: 0xD2, TIMER_GET: 0xD3, MEDIA: 0xC2, A2DP: 0xC3 };
+// Playback through the speaker (AVRCP): ConneX codes. 0xC3 reads 0x0D while streaming.
+const MEDIA = { play: 0, pause: 1, next: 4, previous: 5 };
+const A2DP_STREAMING = 0x0D;
 const TIMER_MINUTES = [15, 30, 45, 60, 90, 120, 180];
 const EQ_BANDS = [60, 150, 400, 1000, 4000, 12000];
-const GAIN_LIMIT = 6;
+// Gains in dB, -3..+3 in 0.5 dB steps. On the wire each gain is a step 0..12
+// where 6 is 0 dB (ConneX EQ type 2); a negative byte would distort the sound.
+const GAIN_LIMIT = 3;
+const gainToByte = (db) => 6 + Math.round(db * 2);
 const DEFAULT_PROFILES = {
-  Flat: [0, 0, 0, 0, 0, 0], Rock: [2, 1, -1, 0, 1, 2], Pop: [1, 1, 0, 1, 1, 0],
-  Instrumental: [1, 0, 1, 1, 2, 1], Vocal: [-1, 0, 2, 2, 1, 0],
-  "Bass boost": [2, 2, 0, 0, 0, 0], "Treble boost": [0, 0, 0, 1, 2, 2],
+  Flat: [0, 0, 0, 0, 0, 0], Rock: [2.5, 1.5, -1, -0.5, 1.5, 2], Pop: [1, 1.5, 0.5, 1, 1, 0.5],
+  Instrumental: [1, 0, 0.5, 1, 1.5, 1], Vocal: [-1, -0.5, 1.5, 2, 1, 0],
+  "Bass boost": [3, 2, 0.5, 0, 0, 0], "Treble boost": [0, 0, 0, 0.5, 2, 3],
 };
 const SOURCE_GROUP = 0x06;
 const SOURCES = [[1, "Bluetooth"], [2, "Line 1"], [3, "Line 2"]];
@@ -215,6 +228,7 @@ function onNotify(e) {
   const v = e.target.value;
   for (const f of parse(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))) {
     if (f.header === 0xAA) continue;
+    if (f.op === OP.A2DP && f.payload.length) { state.playing = f.payload[0] === A2DP_STREAMING; renderMedia(); }
     if (f.op === OP.SONG) state.title = decodeText(f.payload) || null;
     else if (f.op === OP.SINGER) state.artist = decodeText(f.payload) || null;
     if (f.op === OP.SONG || f.op === OP.SINGER) renderNowPlaying();
@@ -225,6 +239,16 @@ function onNotify(e) {
 function decodeText(bytes) {
   try { return new TextDecoder("utf-8").decode(new Uint8Array(bytes)).trim(); } catch { return ""; }
 }
+function renderMedia() {
+  $("media").hidden = !(state.connected && state.source === 1);
+  $("m-play").textContent = state.playing ? "\u23f8" : "\u25b6";
+}
+async function media(action) {
+  if (action === "toggle") action = state.playing ? "pause" : "play";
+  if (action === "play" || action === "pause") { state.playing = action === "play"; renderMedia(); }
+  await request(OP.MEDIA, [MEDIA[action]], false);
+}
+
 function renderNowPlaying() {
   const txt = [state.title, state.artist].filter(Boolean).join(" - ");
   $("nowplaying").textContent = state.connected && txt ? t("nowPlaying", { track: txt }) : "";
@@ -265,6 +289,8 @@ async function refresh() {
   if (q && q.payload.length >= 1) state.eq = q.payload[0];
   const tm = await request(OP.TIMER_GET);
   if (tm && tm.payload.length >= 2) state.timer = (tm.payload[0] << 8) | tm.payload[1];
+  const a2 = await request(OP.A2DP);
+  if (a2 && a2.payload.length) state.playing = a2.payload[0] === A2DP_STREAMING;
   render();
 }
 
@@ -338,6 +364,9 @@ async function applyScene(s) {
 // ---- UI ----
 const $ = (id) => document.getElementById(id);
 const setStatus = (text) => { $("status").textContent = text; };
+$("m-prev").onclick = () => media("previous");
+$("m-play").onclick = () => media("toggle");
+$("m-next").onclick = () => media("next");
 
 function buttons(container, items, onClick) {
   return items.map(([code, label]) => {
@@ -365,20 +394,33 @@ customBtn.textContent = t("custom");
 customBtn.onclick = () => enterCustom();
 $("presets").appendChild(customBtn);
 
-const loadProfiles = () => {
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem("eqProfiles") || "{}"); } catch {}
-  return { ...DEFAULT_PROFILES, ...saved };
-};
-const clampGains = (g) => EQ_BANDS.map((_, i) => Math.max(-GAIN_LIMIT, Math.min(GAIN_LIMIT, Math.round(g[i] || 0))));
+const clampGains = (g) => EQ_BANDS.map((_, i) =>
+  Math.max(-GAIN_LIMIT, Math.min(GAIN_LIMIT, Math.round((+g[i] || 0) * 2) / 2)));
+const fmtGain = (db) => (db > 0 ? "+" : "") + db + " dB";
+// Profiles saved by 1.2/1.3 used steps of +/-6 shown as dB: keep their shape in dB.
+(function migrateProfiles() {
+  try {
+    const old = localStorage.getItem("eqProfiles");
+    if (old === null) return;
+    const saved = JSON.parse(localStorage.getItem("eqProfilesDb") || "{}");
+    for (const [n, g] of Object.entries(JSON.parse(old))) if (!(n in saved)) saved[n] = clampGains(g.map((x) => x / 2));
+    localStorage.setItem("eqProfilesDb", JSON.stringify(saved));
+    localStorage.removeItem("eqProfiles");
+  } catch {}
+})();
+const readSaved = () => { try { return JSON.parse(localStorage.getItem("eqProfilesDb") || "{}"); } catch { return {}; } };
+const writeSaved = (p) => { try { localStorage.setItem("eqProfilesDb", JSON.stringify(p)); } catch {} };
+const loadProfiles = () => ({ ...DEFAULT_PROFILES, ...readSaved() });
 
 const bandInputs = EQ_BANDS.map((hz) => {
   const wrap = document.createElement("div"); wrap.className = "band";
   const r = document.createElement("input");
-  r.type = "range"; r.min = -GAIN_LIMIT; r.max = GAIN_LIMIT; r.step = 1; r.value = 0;
-  r.oninput = () => applyBands();
+  r.type = "range"; r.min = -GAIN_LIMIT; r.max = GAIN_LIMIT; r.step = 0.5; r.value = 0;
   const lab = document.createElement("small");
-  lab.textContent = hz >= 1000 ? hz / 1000 + "k" : hz;
+  const hzText = hz >= 1000 ? hz / 1000 + "k" : String(hz);
+  lab.textContent = hzText;
+  r.oninput = () => { lab.textContent = fmtGain(+r.value); };            // show the value while dragging
+  r.onchange = () => { applyBands(); setTimeout(() => (lab.textContent = hzText), 900); };
   wrap.append(r, lab); $("bands").appendChild(wrap);
   return r;
 });
@@ -400,14 +442,14 @@ const currentBands = () => clampGains(bandInputs.map((r) => +r.value));
 
 async function sendCustom(gains) {
   for (let b = 0; b < EQ_BANDS.length; b++) {
-    const hz = EQ_BANDS[b], g = gains[b] & 0xFF;
-    await request(OP.CUSTOM_SET, [b, (hz >> 8) & 0xFF, hz & 0xFF, g], false);
+    const hz = EQ_BANDS[b];
+    await request(OP.CUSTOM_SET, [b, (hz >> 8) & 0xFF, hz & 0xFF, gainToByte(gains[b])], false);
   }
 }
 async function applyBands(name) {
   state.eqMode = "custom"; state.customGains = currentBands(); render();
   await sendCustom(state.customGains);
-  try { localStorage.setItem("eqLast", JSON.stringify({ gains: state.customGains, name: name || null })); } catch {}
+  try { localStorage.setItem("eqLastDb", JSON.stringify({ gains: state.customGains, name: name || null })); } catch {}
 }
 function enterCustom() {
   reloadProfiles();
@@ -417,17 +459,17 @@ function enterCustom() {
 $("eq-save").onclick = () => {
   const name = prompt(t("nameP"));
   if (!name) return;
-  const saved = (() => { try { return JSON.parse(localStorage.getItem("eqProfiles") || "{}"); } catch { return {}; } })();
+  const saved = readSaved();
   saved[name.trim()] = currentBands();
-  try { localStorage.setItem("eqProfiles", JSON.stringify(saved)); } catch {}
+  writeSaved(saved);
   reloadProfiles(name.trim());
 };
 $("eq-del").onclick = () => {
   const name = profileSel.value;
   if (!name || name in DEFAULT_PROFILES) return;
-  const saved = (() => { try { return JSON.parse(localStorage.getItem("eqProfiles") || "{}"); } catch { return {}; } })();
+  const saved = readSaved();
   delete saved[name];
-  try { localStorage.setItem("eqProfiles", JSON.stringify(saved)); } catch {}
+  writeSaved(saved);
   reloadProfiles();
 };
 
@@ -532,6 +574,7 @@ function render() {
   $("eq-custom").hidden = !(on && state.eqMode === "custom");
   [vol, $("vdown"), $("vup"), $("pair"), $("off")].forEach((el) => (el.disabled = !on));
   renderNowPlaying();
+  renderMedia();
   if (!dragging) vol.value = state.volume ?? 0;
   $("vout").textContent = on && state.volume != null ? `${state.volume} / ${VOLUME_MAX}` : "-";
   renderScenes();

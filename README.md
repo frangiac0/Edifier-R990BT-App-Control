@@ -25,7 +25,9 @@ Requires Windows 10 or 11 with Bluetooth 4.0 or later. The exe is not code-signe
 ## Features
 
 - **Input:** Bluetooth, Line 1, Line 2.
-- **Volume** (0 to 16, the speaker's own scale) and **EQ:** the three presets (Music, Movie, Game) plus a **6-band custom EQ** with saveable profiles (Rock, Pop, and your own).
+- **Volume** (0 to 16, the speaker's own scale) and **EQ:** the three presets (Music, Movie, Game) plus a **6-band custom EQ** (±3 dB in 0.5 dB steps) with saveable profiles (Rock, Pop, and your own).
+- **Playback controls:** play/pause, next and previous for the phone or PC playing over Bluetooth, next to the current track and artist.
+- **Keyboard shortcuts:** Ctrl+Alt with ↑/↓ for volume, Space for play/pause, ←/→ for tracks, 1/2/3 for inputs and E for the EQ, even with the app minimized.
 - **Now playing:** shows the current track and artist over Bluetooth.
 - **Scenes:** save input + EQ combinations (for example *TV* = Line 1 + Movie) and apply them with one click, also from the tray.
 - **Sleep timer:** the speaker's own scheduled power-off, so it turns off on its own even with the app closed (15 min to 3 h).
@@ -39,7 +41,7 @@ Requires Windows 10 or 11 with Bluetooth 4.0 or later. The exe is not code-signe
 
 Windows 11 (Fluent) look that follows the system light or dark mode. Interface in English, or Spanish when Windows is in Spanish.
 
-The speaker itself has limits that no app can lift: its auto-mute is fixed in firmware, there is no custom EQ (only the three presets) and it cannot be turned on remotely. See [what the speaker exposes](docs/CONNEX_ANALYSIS.md).
+The speaker itself has limits that no app can lift: its auto-mute is fixed in firmware and it cannot be turned on remotely. Some features the official app hides do work (custom EQ, sleep timer, playback control). See [what the speaker exposes](docs/CONNEX_ANALYSIS.md).
 
 ## Details
 
@@ -95,7 +97,8 @@ edifier-cli source line1
 | `source bt\|line1\|line2` | Switch input |
 | `volume [N\|+N\|-N]` | Show or set the volume |
 | `eq music\|movie\|game` | Select an EQ preset |
-| `eq-custom --gains a,b,c,d,e,f` | Apply a 6-band custom EQ (`--profile NAME`, `--list`, `--save NAME`) |
+| `eq-custom --gains a,b,c,d,e,f` | Apply a 6-band custom EQ in dB, -3 to +3 (`--profile NAME`, `--list`, `--save NAME`) |
+| `media play\|pause\|toggle\|next\|previous` | Control playback on the Bluetooth source |
 | `name [new name]` | Show or change the speaker name |
 | `tone [on\|off]` | Show or set the Bluetooth prompt tone |
 | `pair` | Disconnect the audio device and enter pairing mode |

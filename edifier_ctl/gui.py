@@ -12,7 +12,7 @@ from tkinter import messagebox, ttk
 from dataclasses import asdict
 from pathlib import Path
 
-from . import __version__, autostart, config, keepalive, r990bt, theme, updater, web
+from . import __version__, autostart, config, hotkeys, keepalive, r990bt, theme, updater, web
 from .controller import Controller, State
 from .i18n import t
 
@@ -153,6 +153,10 @@ class App:
         self.root.after(30, lambda: theme.style_window(self.root))
         theme.watch_system(self.root, self._on_theme_change)
         self.controller = Controller(on_state=lambda st: self._events.put(("state", st)))
+        self.osd = theme.Osd(self.root)
+        self.hotkeys = hotkeys.Hotkeys(lambda action: self._events.put(("hotkey", action)))
+        if config.get("hotkeys", True):
+            self.hotkeys.start()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(100, self._pump)
         self._setup_tray()
@@ -199,9 +203,22 @@ class App:
         if sys.platform == "win32":
             ttk.Button(top, text=connect_audio_label(), command=open_connect_flyout).pack(side="right", padx=(0, 6))
         self.status_var = tk.StringVar(value=self._state.status)
-        ttk.Label(header, textvariable=self.status_var, style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
+        self.status_label = ttk.Label(header, textvariable=self.status_var, style="Muted.TLabel", wraplength=300)
+        self.status_label.pack(anchor="w", pady=(4, 0))
+        # Track and playback controls, shown while the input is Bluetooth.
+        self.media_row = ttk.Frame(header)
         self.now_var = tk.StringVar(value="")
-        self.now_label = ttk.Label(header, textvariable=self.now_var, style="Muted.TLabel", wraplength=300)
+        self.now_label = ttk.Label(self.media_row, textvariable=self.now_var, style="Muted.TLabel", wraplength=190)
+        self.now_label.pack(side="left", fill="x", expand=True)
+        self.media_buttons = []
+        for name, action in (("next", "next"), ("play", "toggle"), ("previous", "previous")):
+            b = ttk.Button(self.media_row, text=theme.icon(name), style="Icon.TButton",
+                           command=lambda a=action: self.controller.media(a))
+            b.pack(side="right", padx=(4, 0))
+            theme.tooltip(b, t({"next": "media_next", "toggle": "media_play_pause",
+                                "previous": "media_previous"}[action]))
+            self.media_buttons.append(b)
+        self.btn_play = self.media_buttons[1]
 
         # Shown only when a newer release is found.
         self.update_bar = ttk.Frame(frame, style="Card.TFrame", padding=(14, 10, 14, 10))
@@ -337,8 +354,15 @@ class App:
                     checked=(lambda mm: lambda item: self._timer_minutes == mm)(m), radio=True,
                 )
 
+        playback = [
+            pystray.MenuItem(t("media_play_pause"), lambda: self.controller.media("toggle")),
+            pystray.MenuItem(t("media_next"), lambda: self.controller.media("next")),
+            pystray.MenuItem(t("media_previous"), lambda: self.controller.media("previous")),
+        ]
         menu = pystray.Menu(
             *items,
+            pystray.Menu.SEPARATOR,
+            *playback,
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(t("scenes_menu"), pystray.Menu(scene_items)),
             pystray.MenuItem(t("timer"), pystray.Menu(timer_items)),
@@ -389,6 +413,8 @@ class App:
                     self._set_keepalive(enabled, level)
                 elif kind == "timer":
                     self._set_timer(data)
+                elif kind == "hotkey":
+                    self._on_hotkey(data)
                 elif kind == "update_checked":
                     self._on_update_checked(*data)
                 elif kind == "update_installed":
@@ -416,11 +442,16 @@ class App:
         else:
             self.eq_var.set(st.eq if st.eq is not None else -1)
         now = " - ".join(x for x in (st.track_title, st.track_artist) if x)
-        self.now_var.set(t("now_playing", track=now) if now else "")
-        if now and not self.now_label.winfo_manager():
-            self.now_label.pack(anchor="w")
-        elif not now and self.now_label.winfo_manager():
-            self.now_label.pack_forget()
+        # On Bluetooth the playback row takes the status line's place (one line, not two).
+        self.now_var.set(t("now_playing", track=now) if now else st.status)
+        on_bt = st.connected and st.source == 0x01
+        if on_bt and not self.media_row.winfo_manager():
+            self.status_label.pack_forget()
+            self.media_row.pack(fill="x", pady=(4, 0))
+        elif not on_bt and self.media_row.winfo_manager():
+            self.media_row.pack_forget()
+            self.status_label.pack(anchor="w", pady=(4, 0))
+        self.btn_play.configure(text=theme.icon("pause" if st.playing else "play"))
         self.timer_var.set(timer_label(st.sleep_timer_min) if st.sleep_timer_min else t("timer_off"))
         self.volume_scale.configure(to=st.volume_max)
         if st.volume is not None and not self._dragging_volume:
@@ -433,7 +464,7 @@ class App:
 
     def _set_enabled(self, enabled: bool) -> None:
         for w in (*self.source_buttons, self.btn_down, self.btn_up, self.volume_scale, self.btn_power, self.btn_pair,
-                  self.eq_profile_box, self.btn_eq_save, self.btn_eq_delete, *self.band_scales,
+                  self.eq_profile_box, self.btn_eq_save, self.btn_eq_delete, *self.band_scales, *self.media_buttons,
                   *self.eq_buttons, *self.scene_buttons):
             w.state(["!disabled"] if enabled else ["disabled"])
 
@@ -464,6 +495,7 @@ class App:
         bands.pack(fill="x", pady=(8, 0))
         self.band_vars = []
         self.band_scales = []
+        self.band_labels = []
         for i, hz in enumerate(r990bt.EQ_BANDS_HZ):
             col = ttk.Frame(bands)
             col.pack(side="left", expand=True, fill="x")
@@ -473,9 +505,12 @@ class App:
                               command=lambda v, idx=i: self._on_band_drag(idx))
             scale.pack()
             scale.bind("<ButtonPress-1>", lambda e: setattr(self, "_dragging_band", True))
-            scale.bind("<ButtonRelease-1>", lambda e: (setattr(self, "_dragging_band", False), self._apply_bands()))
+            scale.bind("<ButtonRelease-1>", lambda e, idx=i: (setattr(self, "_dragging_band", False),
+                                                               self._apply_bands(), self._restore_band_label(idx)))
             label = f"{hz // 1000}k" if hz >= 1000 else str(hz)
-            ttk.Label(col, text=label, style="Muted.TLabel").pack()
+            lab = ttk.Label(col, text=label, style="Muted.TLabel")
+            lab.pack()
+            self.band_labels.append((lab, label))
             self.band_vars.append(var)
             self.band_scales.append(scale)
 
@@ -490,6 +525,48 @@ class App:
 
     def _on_theme_change(self, mode: str) -> None:
         theme.apply(self.root, mode)
+        self.osd.restyle()
+
+    # --- Keyboard shortcuts ---
+
+    def _on_hotkey(self, action: str) -> None:
+        st = self._state
+        if not st.connected:
+            self.osd.show(t("disconnected").capitalize())
+            return
+        if action in ("volume_up", "volume_down"):
+            current = st.volume if st.volume is not None else round(self.volume_var.get())
+            value = max(0, min(st.volume_max, current + (1 if action == "volume_up" else -1)))
+            self.controller.set_volume(value)
+            self.osd.show(t("osd_volume", v=value, max=st.volume_max))
+        elif action == "play_pause":
+            self.controller.media("toggle")
+            self.osd.show(t("media_pause") if st.playing else t("media_play"))
+        elif action in ("next", "previous"):
+            self.controller.media(action)
+            self.osd.show(t("media_" + action))
+        elif action.startswith("source_"):
+            code = int(action[-1])
+            self.controller.set_source(code)
+            self.osd.show(r990bt.SOURCES.get(code, "?"))
+        elif action == "next_eq":
+            order = [*r990bt.EQ_PRESETS.keys(), CUSTOM_EQ]
+            current = CUSTOM_EQ if st.eq_mode == "custom" else st.eq
+            nxt = order[(order.index(current) + 1) % len(order)] if current in order else order[0]
+            if nxt == CUSTOM_EQ:
+                self._on_custom_selected()
+                name = t("eq_custom")
+            else:
+                self.controller.set_eq(nxt)
+                name = t(r990bt.EQ_PRESETS[nxt])
+            self.osd.show(t("osd_eq", name=name))
+
+    def _set_hotkeys(self, enabled: bool) -> None:
+        config.set_values(hotkeys=enabled)
+        if enabled:
+            self.hotkeys.start()
+        else:
+            self.hotkeys.stop()
 
     def _reload_profiles(self) -> None:
         self._profiles = config.eq_profiles()
@@ -500,7 +577,7 @@ class App:
             var.set(g)
 
     def _current_bands(self) -> tuple:
-        return r990bt.clamp_gains([round(v.get()) for v in self.band_vars])
+        return r990bt.clamp_gains([v.get() for v in self.band_vars])
 
     def _on_custom_selected(self) -> None:
         self._show_custom_panel(True)
@@ -516,7 +593,13 @@ class App:
             self.controller.set_custom_eq(self._profiles[name], name)
 
     def _on_band_drag(self, idx: int) -> None:
-        pass  # live label could go here; applied on release
+        # Snap to 0.5 dB and show the value in place of the frequency while dragging.
+        value = r990bt.clamp_gains([self.band_vars[idx].get()] * 6)[0]
+        self.band_labels[idx][0].configure(text=f"{r990bt.format_gain(value)} dB")
+
+    def _restore_band_label(self, idx: int) -> None:
+        lab, text = self.band_labels[idx]
+        self.root.after(900, lambda: lab.winfo_exists() and lab.configure(text=text))
 
     def _apply_bands(self) -> None:
         self.controller.set_custom_eq(self._current_bands(), self.eq_profile_var.get() or None)
@@ -1032,6 +1115,13 @@ class App:
                                       pady=(10, 0))
         close_check = self._setting_row(card, t("close_to_tray"), control=self._switch(close_var, apply_tray),
                                         pady=(10, 0))
+        if hotkeys.available():
+            hk_var = tk.BooleanVar(value=self.hotkeys.running)
+            desc = t("hotkeys_hint")
+            if self.hotkeys.failed:
+                desc += "\n" + t("hotkeys_taken", keys=", ".join(self.hotkeys.failed))
+            self._setting_row(card, t("hotkeys"), desc, control=self._switch(
+                hk_var, lambda: self._set_hotkeys(hk_var.get())), pady=(10, 0))
         ttk.Label(card, text=t("app_hint"), style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(10, 0))
         if self.tray is None:
             for w in (tray_check, min_check, close_check):
@@ -1111,6 +1201,7 @@ class App:
             # The new copy waits for this one to exit before taking over.
             updater.restart()
         self.keepalive.stop()
+        self.hotkeys.stop()
         if self.web:
             self.web.stop()
         if self.tray is not None:

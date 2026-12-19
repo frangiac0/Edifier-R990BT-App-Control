@@ -63,7 +63,9 @@ def is_windows_11() -> bool:
 
 
 # Glyphs from Segoe Fluent Icons (Windows 11) / Segoe MDL2 Assets (Windows 10).
-_ICONS = {"settings": ("\ue713", "\u2699"), "save": ("\ue74e", "+"), "delete": ("\ue74d", "\u2212")}
+_ICONS = {"settings": ("\ue713", "\u2699"), "save": ("\ue74e", "+"), "delete": ("\ue74d", "\u2212"),
+          "previous": ("\ue892", "\u23ee"), "next": ("\ue893", "\u23ed"),
+          "play": ("\ue768", "\u25b6"), "pause": ("\ue769", "\u23f8")}
 
 
 def icon_font() -> str | None:
@@ -236,3 +238,66 @@ def tooltip(widget: tk.Widget, text: str, delay_ms: int = 500) -> None:
     widget.bind("<Enter>", enter, add="+")
     widget.bind("<Leave>", hide, add="+")
     widget.bind("<ButtonPress>", hide, add="+")
+
+
+class Osd:
+    """A small on-screen notice (like the Windows volume flyout) for actions
+    triggered by keyboard shortcuts while the window may be hidden."""
+
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.win: tk.Toplevel | None = None
+        self.var = tk.StringVar(value="")
+        self._job = None
+
+    def _build(self) -> None:
+        p = palette()
+        win = tk.Toplevel(self.root)
+        win.wm_overrideredirect(True)
+        win.attributes("-topmost", True)
+        try:
+            win.attributes("-alpha", 0.96)
+        except tk.TclError:
+            pass
+        win.configure(bg=p["border"])
+        tk.Label(win, textvariable=self.var, bg=p["field"], fg=p["fg"], padx=22, pady=12,
+                 font="SunValleyBodyStrongFont" if sv_ttk else ("Segoe UI Semibold", 11)).pack(padx=1, pady=1)
+        self.win = win
+        if sys.platform == "win32" and is_windows_11():
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                win.update_idletasks()
+                hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+                pref = ctypes.c_int(2)  # DWMWCP_ROUND
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd), 33, ctypes.byref(pref),
+                                                           ctypes.sizeof(pref))
+            except Exception:
+                pass
+
+    def show(self, text: str, ms: int = 1400) -> None:
+        if self.win is None or not self.win.winfo_exists():
+            self._build()
+        self.var.set(text)
+        win = self.win
+        win.deiconify()
+        win.update_idletasks()
+        x = (win.winfo_screenwidth() - win.winfo_width()) // 2
+        y = win.winfo_screenheight() - win.winfo_height() - 140
+        win.geometry(f"+{x}+{y}")
+        win.lift()
+        if self._job is not None:
+            self.root.after_cancel(self._job)
+        self._job = self.root.after(ms, self.hide)
+
+    def hide(self) -> None:
+        self._job = None
+        if self.win is not None and self.win.winfo_exists():
+            self.win.withdraw()
+
+    def restyle(self) -> None:
+        """Rebuild with the current palette after a light/dark switch."""
+        if self.win is not None and self.win.winfo_exists():
+            self.win.destroy()
+        self.win = None
