@@ -79,7 +79,7 @@ def custom_eq_frames(gains):
 
 
 def legacy_gains_to_db(gains) -> tuple[float, ...]:
-    """Profiles saved by 1.2/1.3 used slider steps of +/-6 shown as dB; keep their shape."""
+    """Profiles saved by 1.2 used slider steps of +/-6 shown as dB; keep their shape."""
     try:
         return clamp_gains([float(g) / 2 for g in gains])
     except TypeError:

@@ -1150,6 +1150,16 @@ class App:
         win._update_status = update_status
         win._update_btn = update_btn
 
+        # --- Backup of scenes and EQ profiles ---
+        card = self._card(right, t("backup_section"))
+        ttk.Label(card, text=t("backup_hint"), style="Muted.TLabel", wraplength=300).pack(anchor="w")
+        brow = ttk.Frame(card)
+        brow.pack(fill="x", pady=(8, 0))
+        ttk.Button(brow, text=t("backup_export"), command=lambda: self._export_backup(win)).pack(
+            side="left", expand=True, fill="x", padx=(0, 4))
+        ttk.Button(brow, text=t("backup_import"), command=lambda: self._import_backup(win)).pack(
+            side="left", expand=True, fill="x", padx=(4, 0))
+
         win._name_msg = msg_var
         win._name_entry = entry
         win._save_btn = save_btn
@@ -1157,6 +1167,36 @@ class App:
         win._tone = tone
         self._settings_window = win
         self._refresh_settings_window(self._state)
+
+    def _export_backup(self, parent) -> None:
+        from tkinter import filedialog
+
+        path = filedialog.asksaveasfilename(parent=parent, title=t("backup_export"),
+                                            defaultextension=".json", initialfile="edifier-r990bt-backup.json",
+                                            filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        try:
+            scenes, profiles = config.export_backup(path)
+        except OSError as exc:
+            messagebox.showerror("Edifier R990BT", t("backup_error", error=exc), parent=parent)
+            return
+        messagebox.showinfo("Edifier R990BT", t("backup_exported", scenes=scenes, profiles=profiles), parent=parent)
+
+    def _import_backup(self, parent) -> None:
+        from tkinter import filedialog
+
+        path = filedialog.askopenfilename(parent=parent, title=t("backup_import"), filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        try:
+            scenes, profiles = config.import_backup(path)
+        except ValueError as exc:
+            messagebox.showerror("Edifier R990BT", t("backup_error", error=exc), parent=parent)
+            return
+        self._render_scenes()
+        self._reload_profiles()
+        messagebox.showinfo("Edifier R990BT", t("backup_imported", scenes=scenes, profiles=profiles), parent=parent)
 
     def _refresh_settings_window(self, st: State) -> None:
         win = self._settings_window

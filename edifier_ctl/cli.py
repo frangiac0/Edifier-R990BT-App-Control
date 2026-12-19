@@ -230,6 +230,20 @@ async def cmd_pair(args) -> None:
         out("Connect the new device to EDIFIER R990BT. Control commands work again in a minute or two.")
 
 
+async def cmd_backup(args) -> None:
+    """Export or import scenes and EQ profiles (no speaker needed)."""
+    try:
+        if args.action == "export":
+            scenes, profiles = config.export_backup(args.file)
+            out(f"Exported {scenes} scene(s) and {profiles} EQ profile(s) to {args.file}")
+        else:
+            scenes, profiles = config.import_backup(args.file)
+            out(f"Imported {scenes} scene(s) and {profiles} EQ profile(s); same names were replaced.")
+    except (OSError, ValueError) as exc:
+        out(f"Backup failed: {exc}")
+        raise SystemExit(1)
+
+
 async def cmd_media(args) -> None:
     """Playback control of the phone or PC playing over Bluetooth (AVRCP, 0xC2)."""
     address = await resolve_address(args.address)
@@ -528,6 +542,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--i-understand-the-risk", action="store_true",
                    help="required for --range: unknown opcodes could change the speaker")
     s.add_argument("--wait", type=float, default=1.0, help="seconds to wait for each reply")
+
+    s = command("backup", "export or import scenes and EQ profiles: backup export|import FILE", cmd_backup,
+                address=False)
+    s.add_argument("action", choices=["export", "import"])
+    s.add_argument("file")
 
     s = command("media", "playback on the Bluetooth source: play, pause, toggle, next, previous", cmd_media)
     s.add_argument("action", choices=["play", "pause", "toggle", "next", "previous"])

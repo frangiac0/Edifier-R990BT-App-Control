@@ -397,7 +397,7 @@ $("presets").appendChild(customBtn);
 const clampGains = (g) => EQ_BANDS.map((_, i) =>
   Math.max(-GAIN_LIMIT, Math.min(GAIN_LIMIT, Math.round((+g[i] || 0) * 2) / 2)));
 const fmtGain = (db) => (db > 0 ? "+" : "") + db + " dB";
-// Profiles saved by 1.2/1.3 used steps of +/-6 shown as dB: keep their shape in dB.
+// Profiles saved by 1.2 used steps of +/-6 shown as dB: keep their shape in dB.
 (function migrateProfiles() {
   try {
     const old = localStorage.getItem("eqProfiles");

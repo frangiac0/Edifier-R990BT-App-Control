@@ -36,7 +36,7 @@ Requires Windows 10 or 11 with Bluetooth 4.0 or later. The exe is not code-signe
 - **Turn off:** standby. It can only be turned back on with the knob.
 - **Prevent auto-mute** for audio played from the PC.
 - **Phone remote**, either directly over Bluetooth (no PC) or through the PC app over Wi-Fi.
-- **Settings** (gear icon): speaker name, connection prompt tone, auto-mute prevention, phone remote, start with Windows, tray icon, minimize and close behaviour, automatic updates.
+- **Settings** (gear icon): speaker name, connection prompt tone, auto-mute prevention, phone remote, start with Windows, tray icon, minimize and close behaviour, keyboard shortcuts, automatic updates, and a **backup** of your scenes and EQ profiles (export/import).
 - **Command-line tool** for scripts and hotkeys.
 
 Windows 11 (Fluent) look that follows the system light or dark mode. Interface in English, or Spanish when Windows is in Spanish.
@@ -99,6 +99,7 @@ edifier-cli source line1
 | `eq music\|movie\|game` | Select an EQ preset |
 | `eq-custom --gains a,b,c,d,e,f` | Apply a 6-band custom EQ in dB, -3 to +3 (`--profile NAME`, `--list`, `--save NAME`) |
 | `media play\|pause\|toggle\|next\|previous` | Control playback on the Bluetooth source |
+| `backup export\|import FILE` | Save or restore scenes and EQ profiles |
 | `name [new name]` | Show or change the speaker name |
 | `tone [on\|off]` | Show or set the Bluetooth prompt tone |
 | `pair` | Disconnect the audio device and enter pairing mode |

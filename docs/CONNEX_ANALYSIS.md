@@ -86,10 +86,10 @@ effect live; reselecting a preset via `0xC4` leaves custom mode.
 R990BT) ConneX labels the gain as `(value - 6) / 2` dB: the byte is a slider
 step from 0 to 12, **6 is 0 dB**, each step is 0.5 dB, so the range is
 **-3 to +3 dB** (`DiyAdtAbstract.getProgressTxt`; M60/M90 projects report the
-same range). It is not a signed dB value. Versions 1.2 and 1.3 of this app got
+same range). It is not a signed dB value. Version 1.2 of this app got
 this wrong: negative gains went out as `0xFF`-like bytes, far out of range,
 which the speaker turns into distortion, and "flat" (all `00`) was really
--3 dB on every band. Fixed in 1.4.
+-3 dB on every band. Fixed in 1.3.
 
 **Bonus opcodes seen as notifications:** `0x01` `song_name_query` and `0x02`
 `singer_name_query` carry the currently playing track title and artist (UTF-8),

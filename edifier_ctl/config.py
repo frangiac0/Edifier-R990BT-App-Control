@@ -58,7 +58,7 @@ def set_values(**values) -> None:
 # --- Custom EQ profiles -------------------------------------------------------
 # Stored in dB as {name: [6 gains]} under "eq_profiles_db". Built-in defaults are
 # merged in when reading, so new app versions can add profiles without
-# overwriting the user's own. Versions 1.2/1.3 stored slider steps under
+# overwriting the user's own. Version 1.2 stored slider steps under
 # "eq_profiles"; those are converted once.
 
 def _migrate_eq(data: dict) -> bool:
@@ -120,3 +120,55 @@ def custom_eq() -> tuple:
     from . import r990bt
 
     return r990bt.clamp_gains(_load_eq().get("custom_eq_db", (0,) * len(r990bt.EQ_BANDS_HZ)))
+
+
+# --- Backup of the user's scenes and EQ profiles ------------------------------
+
+BACKUP_FORMAT = "edifier-r990bt-control/backup"
+
+
+def export_backup(path) -> tuple[int, int]:
+    """Write scenes and saved EQ profiles to a JSON file. Returns (scenes, profiles)."""
+    from . import __version__
+
+    data = _load_eq()
+    scenes = [s for s in (data.get("scenes") or []) if isinstance(s, dict)]
+    profiles = dict(data.get("eq_profiles_db") or {})
+    payload = {"format": BACKUP_FORMAT, "version": __version__, "scenes": scenes, "eq_profiles": profiles}
+    Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    return len(scenes), len(profiles)
+
+
+def import_backup(path) -> tuple[int, int]:
+    """Merge scenes and EQ profiles from a backup; same names are replaced.
+    Returns (scenes, profiles) imported. Raises ValueError if the file is not a backup."""
+    from . import r990bt
+
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(str(exc)) from exc
+    if not isinstance(payload, dict) or payload.get("format") != BACKUP_FORMAT:
+        raise ValueError("not a backup made by this app")
+
+    scenes_in = []
+    for s in payload.get("scenes") or []:
+        try:
+            source, eq = int(s["source"]), int(s["eq"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if source in r990bt.SOURCES and eq in r990bt.EQ_PRESETS:
+            scenes_in.append({"name": str(s.get("name") or "?")[:24], "source": source, "eq": eq})
+    profiles_in = {}
+    for name, gains in (payload.get("eq_profiles") or {}).items():
+        if isinstance(gains, (list, tuple)) and len(gains) == len(r990bt.EQ_BANDS_HZ):
+            profiles_in[str(name)[:24]] = list(r990bt.clamp_gains(gains))
+
+    data = _load_eq()
+    names = {s["name"] for s in scenes_in}
+    data["scenes"] = [s for s in (data.get("scenes") or []) if s.get("name") not in names] + scenes_in
+    profiles = dict(data.get("eq_profiles_db") or {})
+    profiles.update(profiles_in)
+    data["eq_profiles_db"] = profiles
+    save_config(data)
+    return len(scenes_in), len(profiles_in)
